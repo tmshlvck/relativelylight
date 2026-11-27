@@ -133,6 +133,8 @@ pub(crate) fn field_value(col: &Column, raw: &str, tz: &Tz) -> Option<Value> {
         (true, _) => tz.parse(cell).map(|s| json!(s)).unwrap_or_else(|| json!(cell)),
         (_, LogicalType::Int) => cell.parse::<i64>().map(|n| json!(n)).unwrap_or_else(|_| json!(cell)),
         (_, LogicalType::Float) => cell.parse::<f64>().map(|n| json!(n)).unwrap_or_else(|_| json!(cell)),
+        // A decimal stays text: an `f64` would round it. The engine's coercion parses it exactly.
+        (_, LogicalType::Decimal) => json!(cell),
         (_, LogicalType::Json) => serde_json::from_str(raw).unwrap_or_else(|_| json!(raw)),
         (_, LogicalType::Bool) => {
             json!(matches!(cell.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "y" | "t"))

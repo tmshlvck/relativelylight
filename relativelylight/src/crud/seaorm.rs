@@ -60,7 +60,9 @@ fn logical_type(ct: &ColumnType) -> LogicalType {
         | ColumnType::SmallUnsigned
         | ColumnType::Unsigned
         | ColumnType::BigUnsigned => LogicalType::Int,
-        ColumnType::Float | ColumnType::Double | ColumnType::Decimal(_) => LogicalType::Float,
+        ColumnType::Float | ColumnType::Double => LogicalType::Float,
+        // Exact: bound as a `rust_decimal::Decimal`, never as an `f64` (docs/CRUD.md → Money).
+        ColumnType::Decimal(_) | ColumnType::Money(_) => LogicalType::Decimal,
         ColumnType::Boolean => LogicalType::Bool,
         ColumnType::Date => LogicalType::Date,
         ColumnType::DateTime
@@ -140,6 +142,7 @@ fn json_to_db(ct: &ColumnType, v: &Value) -> DbValue {
         return match logical_type(ct) {
             LogicalType::Int => int_null(ct),
             LogicalType::Float => DbValue::Double(None),
+            LogicalType::Decimal => DbValue::Decimal(None),
             LogicalType::Bool => DbValue::Bool(None),
             LogicalType::Date => DbValue::ChronoDate(None),
             _ => DbValue::String(None),
@@ -151,9 +154,41 @@ fn json_to_db(ct: &ColumnType, v: &Value) -> DbValue {
         LogicalType::Date => DbValue::ChronoDate(v.as_str().and_then(super::engine::parse_date)),
         LogicalType::Int => v.as_i64().map(|n| int_to_db(ct, n)).unwrap_or_else(|| int_null(ct)),
         LogicalType::Float => v.as_f64().map(DbValue::from).unwrap_or(DbValue::Double(None)),
+        // `coerce` has made it the decimal's text; a value that isn't one is a typed NULL, which
+        // `prepare_write` never lets through (it refused it with the field's error).
+        LogicalType::Decimal => DbValue::Decimal(v.as_str().and_then(super::engine::parse_decimal)),
         LogicalType::Bool => DbValue::from(v.as_bool().unwrap_or(false)),
         _ => DbValue::from(v.as_str().unwrap_or_default().to_string()),
     }
+}
+
+/// A decimal against its column's declared precision and scale (`NUMERIC(p, s)`): `Ok` unchanged,
+/// or the readable error. Checked here because PostgreSQL would **round** a value with too many
+/// decimal places (`1.234` into `NUMERIC(12, 2)` is stored as `1.23`) and answer a too-large one
+/// with a bare "numeric field overflow". Trailing zeros don't count: `1.500` fits two places.
+/// Any other column, an unconstrained `NUMERIC` and a `NULL` pass.
+fn decimal_fits(ct: &ColumnType, v: Value) -> std::result::Result<Value, String> {
+    let (ColumnType::Decimal(Some((p, s))) | ColumnType::Money(Some((p, s)))) = ct else {
+        return Ok(v);
+    };
+    let Some(d) = v.as_str().and_then(super::engine::parse_decimal) else {
+        return Ok(v);
+    };
+    let d = d.normalize();
+    if d.scale() > *s {
+        return Err(match s {
+            0 => "must be a whole number here".to_string(),
+            1 => "at most 1 decimal place".to_string(),
+            s => format!("at most {s} decimal places"),
+        });
+    }
+    let whole = d.trunc().abs();
+    let int_digits = if whole.is_zero() { 0 } else { whole.to_string().len() as u32 };
+    let room = p.saturating_sub(*s);
+    if int_digits > room {
+        return Err(format!("too large: at most {room} digits before the decimal point"));
+    }
+    Ok(v)
 }
 
 /// A label made of columns: their values joined by `sep`, in Rust for display and in SQL to search.
@@ -216,6 +251,9 @@ fn str_to_db(ct: &ColumnType, s: &str) -> DbValue {
     match logical_type(ct) {
         LogicalType::Int => s.parse::<i64>().map(|n| int_to_db(ct, n)).unwrap_or_else(|_| DbValue::from(s.to_string())),
         LogicalType::Float => s.parse::<f64>().map(DbValue::from).unwrap_or_else(|_| DbValue::from(s.to_string())),
+        // A decimal as a decimal, so `filter[price]=0.30` is the number 0.3 (PostgreSQL won't compare
+        // `numeric` with text). One that doesn't parse is a typed NULL — matches nothing, as a date.
+        LogicalType::Decimal => DbValue::Decimal(super::engine::parse_decimal(s)),
         LogicalType::Bool => DbValue::from(matches!(s, "true" | "1")),
         // A UUID has to be bound as one. Left as a string it compares against a `Uuid` column as a
         // different type and quietly matches **nothing** — so `filter[handle]=<uuid>` returned an
@@ -712,6 +750,14 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
                 continue;
             }
             let v = full.get(&f.name).cloned().unwrap_or(Value::Null);
+            // A decimal reads as its text, which is what `rust_decimal` serializes by default. Its
+            // `serde-float` / `serde-arbitrary-precision` features make it a JSON number instead,
+            // and one number's text is the decimal's own only with the latter; the form, the CSV
+            // and `FmtCtx::value()` get text either way, so one decimal has one form here.
+            let v = match (f.logical_type, v) {
+                (LogicalType::Decimal, Value::Number(n)) => Value::String(n.to_string()),
+                (_, v) => v,
+            };
             let v = match &f.on_read {
                 Some(t) => t(&v),
                 None => v,
@@ -744,7 +790,11 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
                 errs.field(&f.name, "set only when the record is created");
                 continue;
             }
-            match coerce(f.logical_type, raw).map(|v| f.normalize_blank(v)) {
+            let coerced = coerce(f.logical_type, raw).and_then(|v| match column::<E>(&f.name) {
+                Some(c) => decimal_fits(c.def().get_column_type(), v),
+                None => Ok(v),
+            });
+            match coerced.map(|v| f.normalize_blank(v)) {
                 Err(e) => errs.field(&f.name, e),
                 Ok(norm) => {
                     // An explicit `null` for a NOT NULL column is the same client error, and it is one on
@@ -871,6 +921,7 @@ fn probe_label_column(fields: &[MetaField], row_label: &RowLabel) -> Option<Stri
             }
             LogicalType::Int => json!(0),
             LogicalType::Float => json!(0.0),
+            LogicalType::Decimal => json!("0"),
             LogicalType::Bool => json!(false),
             LogicalType::Json | LogicalType::Other => Value::Null,
         };
@@ -987,7 +1038,12 @@ where
             }
             let shown = match f.logical_type {
                 LogicalType::Text => col.clone(),
-                LogicalType::Int | LogicalType::Float | LogicalType::Date | LogicalType::Uuid | LogicalType::Enum => {
+                LogicalType::Int
+                | LogicalType::Float
+                | LogicalType::Decimal
+                | LogicalType::Date
+                | LogicalType::Uuid
+                | LogicalType::Enum => {
                     as_text(col.clone())
                 }
                 _ => continue,
@@ -1074,7 +1130,7 @@ where
                     // A value the column can't hold (a malformed date) is a typed NULL, and the query
                     // builder writes `= NULL` as `IS NULL`, which would match the rows with no date.
                     // It matches nothing, said outright.
-                    DbValue::ChronoDate(None) => Expr::cust("1 = 0"),
+                    DbValue::ChronoDate(None) | DbValue::Decimal(None) => Expr::cust("1 = 0"),
                     v => c.eq(v),
                 }
             });

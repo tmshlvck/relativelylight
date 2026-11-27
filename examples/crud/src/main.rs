@@ -2,7 +2,8 @@
 //!
 //! One page per entity (`/{slug}`), the **standalone `Form`** on the app's own pages
 //! (`/post/new`, `/post/{id}/edit`), a row's own page behind View (`/post/{id}`), a table *about one value* at `/author/{id}/posts`,
-//! a table pinned to a *set* of values at `/queue`, date-range filters on `/event`, CSV export,
+//! a table pinned to a *set* of values at `/queue`, date-range filters on `/event`, money columns
+//! (`NUMERIC`, exact) on `/product`, CSV export,
 //! and a create/edit `<dialog>` that opens from the URL. No JavaScript framework, no JSON API: the
 //! scripts are `crud::JS` (dialogs, the relation picker) and `time::JS` — a post's `author` and `tag` have more rows
 //! than `picker_threshold` (50), so the form shows the selection and edits it in a dialog served by
@@ -27,10 +28,10 @@ use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::Router;
-use model::{author, event, post, profile, tag, user};
+use model::{author, event, post, product, profile, tag, user};
 use relativelylight::authz::{Decision, Open, Operation};
 use relativelylight::crud::{
-    Engine, Error, Result as CrudResult, Crud, MetaModel, esc, truncate, FmtCtx, Form, Outcome,
+    Engine, Error, Result as CrudResult, Crud, MetaModel, esc, parse_decimal, truncate, FmtCtx, Form, Outcome,
     Picker, Table, ViewState, CSS, JS,
 };
 use relativelylight::middleware::RealIp;
@@ -207,6 +208,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     event_mm.field(event::Column::RsvpBy.as_str()).description =
         Some("A calendar date: it reads the same whichever zone is selected.".into());
 
+    // The money demo: `NUMERIC` columns, exact from the form to the database and back. Nothing to
+    // configure — a `Decimal` field is a decimal input, a decimal filter and a decimal CSV cell. A
+    // formatter is handed the decimal's text (`"12.5"`), and reads it with `parse_decimal` to show
+    // it with its cents (SQLite keeps `12.50` as `12.5`; PostgreSQL keeps the scale) — exactly, as
+    // the column holds no more than two places.
+    let mut product_mm = MetaModel::new(product::Entity);
+    product_mm.field(product::Column::Price.as_str()).label = Some("Price (EUR)".into());
+    product_mm.field(product::Column::Price.as_str()).format_cell(|cx| {
+        match cx.value().as_str().and_then(parse_decimal) {
+            Some(d) => format!("€&nbsp;{d:.2}"),
+            None => esc(cx.value()),
+        }
+    });
+    product_mm.field(product::Column::WeightKg.as_str()).label = Some("Weight (kg)".into());
+
     // Ungated demo: every model takes the `Open` gate (no auth). See `adminpanel` for a gated app.
     let mut crud = Crud::new(db);
     crud.register(author_mm, Open);
@@ -215,6 +231,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     crud.register(profile_mm, Open);
     crud.register(tag_mm, Open);
     crud.register(event_mm, Open);
+    crud.register(product_mm, Open);
     let mut engine = crud.into_engine();
     // Where the relation picker is served (the `/_rl/pick` route below). Without it a relation past
     // `picker_threshold` stays a `<select>` of every row.
@@ -264,6 +281,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Pinned filter       http://127.0.0.1:3000/author/1/posts");
     println!("Pinned set          http://127.0.0.1:3000/queue   (drafts and posts in review)");
     println!("Timezones + DST     http://127.0.0.1:3000/event   (pick a zone in the navbar)");
+    println!("Money (NUMERIC)     http://127.0.0.1:3000/product");
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await?;
     Ok(())
 }
@@ -293,6 +311,10 @@ fn table<'a>(engine: &'a Engine, slug: &str) -> Table<'a> {
             .sort(event::Column::HappensAt.as_str())
             .range_filter(event::Column::HappensAt.as_str())
             .range_filter(event::Column::RsvpBy.as_str()),
+        // A price list, cheapest first, narrowed by a price range — compared as exact decimals.
+        "product" => t
+            .sort(product::Column::Price.as_str())
+            .range_filter(product::Column::Price.as_str()),
         // A profile comes with its user: edited here, never added. Six rows: no search, and no
         // page-size control beside the pager.
         "profile" => t.create(false).search(false).per_page_choices([]),

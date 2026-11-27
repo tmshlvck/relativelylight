@@ -56,6 +56,11 @@ mod pin_tests;
 #[cfg(test)]
 mod transform_tests;
 
+/// An exact decimal (`NUMERIC`) column over a real database — SQLite, and PostgreSQL when
+/// `RL_TEST_POSTGRES_URL` is set: every way in and out, nothing through an `f64`.
+#[cfg(test)]
+mod decimal_tests;
+
 /// Option labels (`MetaField::options_from_display` / `option_labels`) over a real database: shown
 /// wherever a value is, never what is stored, posted or exported.
 #[cfg(test)]
@@ -79,7 +84,7 @@ mod text;
 
 pub use csv_io::{export_csv, import_csv, ImportError, ImportReport};
 pub use engine::{
-    coerce, default_label, parse_date, slugify, Accessor, BatchApplied, Cardinality, Column, Engine,
+    coerce, default_label, parse_date, parse_decimal, slugify, Accessor, BatchApplied, Cardinality, Column, Engine,
     EntityMeta, Error, FieldDisplay, ListQuery, LogicalType, Page, Result, RowItem, ValidationErrors,
 };
 pub use fmt::{esc, esc_str, truncate, Fmt, FmtCtx, RowClass, RowCtx};

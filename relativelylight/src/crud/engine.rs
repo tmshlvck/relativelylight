@@ -111,10 +111,21 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 // ===================== Contract types =====================
 
+/// What a column holds, as the engine and the UI see it — one per kind of value, whatever the
+/// backend calls it (`docs/CRUD.md` → Types).
+///
+/// **`#[non_exhaustive]`**: a new kind of value is a new variant, and an out-of-crate `match`
+/// shouldn't break when one arrives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LogicalType {
     Int,
+    /// A binary floating-point number (`REAL`, `DOUBLE PRECISION`): approximate by nature.
     Float,
+    /// An exact decimal number (`NUMERIC` / `DECIMAL`, a `rust_decimal::Decimal` field): money,
+    /// quantities, rates. Carried as a JSON **string** (`"12.50"`) and never through `f64` — see
+    /// [`parse_decimal`].
+    Decimal,
     Bool,
     Text,
     Date,
@@ -196,7 +207,9 @@ impl FieldDisplay {
             FieldDisplay::Radio if !has_options => {
                 Err("`radio` needs `options` — there is nothing to list".into())
             }
-            FieldDisplay::Range { .. } if !matches!(lt, LogicalType::Int | LogicalType::Float) => {
+            FieldDisplay::Range { .. }
+                if !matches!(lt, LogicalType::Int | LogicalType::Float | LogicalType::Decimal) =>
+            {
                 Err(format!("`range` needs a numeric column, not {lt:?}"))
             }
             FieldDisplay::Range { min, max, .. } if min >= max => {
@@ -403,6 +416,49 @@ pub fn parse_date(s: &str) -> Option<sea_orm::prelude::ChronoDate> {
     (d.format("%Y-%m-%d").to_string() == s).then_some(d)
 }
 
+/// An exact decimal number as typed: an optional sign, digits, and at most one decimal **point**
+/// (`12`, `-0.30`, `.5`, `1234.565`). Nothing else — no exponent, no thousands separator, no
+/// decimal comma (`1,5` reads as one and a half in one country and fifteen in another, and a CSV
+/// cell can't tell). Never rounded: a value with more digits than a `rust_decimal::Decimal` holds
+/// (28–29 significant) is `None`, not its nearest neighbour. The scale typed is kept (`0.30`
+/// stays `0.30`; it equals `0.3`).
+pub fn parse_decimal(s: &str) -> Option<sea_orm::prelude::Decimal> {
+    let s = s.trim();
+    let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);
+    let (int, frac) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let digits = |p: &str| p.bytes().all(|b| b.is_ascii_digit());
+    if int.len() + frac.len() == 0 || !digits(int) || !digits(frac) {
+        return None;
+    }
+    // `rust_decimal` wants a digit on each side of the point; the sign we checked is passed on.
+    let sign = if s.starts_with('-') { "-" } else { "" };
+    let int = if int.is_empty() { "0" } else { int };
+    let text = if frac.is_empty() { format!("{sign}{int}") } else { format!("{sign}{int}.{frac}") };
+    sea_orm::prelude::Decimal::from_str_exact(&text).ok()
+}
+
+/// The message for a value [`parse_decimal`] refuses.
+pub(crate) const DECIMAL_EXPECTED: &str = "expected a decimal number, like 12.50 (a decimal point, no thousands separator)";
+
+/// A decimal column's value as the engine carries it: the decimal's text, or the error.
+/// A JSON number is accepted as its own text — exact only if it was (a serde number is an `f64`
+/// to most writers), so the crate itself never produces one.
+fn coerce_decimal(v: &Value) -> std::result::Result<Value, String> {
+    let text = match v {
+        Value::String(s) if s.trim().is_empty() => return Ok(Value::Null),
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => return Err(DECIMAL_EXPECTED.into()),
+    };
+    // A number prints as `1e21` past a point; only a number gets that reading.
+    let scientific = || match v {
+        Value::Number(_) => sea_orm::prelude::Decimal::from_scientific(&text).ok(),
+        _ => None,
+    };
+    let d = parse_decimal(&text).or_else(scientific).ok_or_else(|| DECIMAL_EXPECTED.to_string())?;
+    Ok(Value::String(d.to_string()))
+}
+
 /// Type-check a JSON value against a logical type; returns normalized JSON or an error string.
 pub fn coerce(lt: LogicalType, v: &Value) -> std::result::Result<Value, String> {
     if v.is_null() {
@@ -417,6 +473,7 @@ pub fn coerce(lt: LogicalType, v: &Value) -> std::result::Result<Value, String> 
                 None => Err("expected a date, YYYY-MM-DD".into()),
             }
         }
+        (LogicalType::Decimal, _) => return coerce_decimal(v),
         (LogicalType::DateTime, _) => {
             return Err("a native date-time column can't be written: store an instant as integer \
                         Unix seconds with .datetime()"
@@ -431,7 +488,7 @@ pub fn coerce(lt: LogicalType, v: &Value) -> std::result::Result<Value, String> 
         LogicalType::Text | LogicalType::Uuid | LogicalType::Date | LogicalType::DateTime => {
             v.is_string()
         }
-        LogicalType::Json | LogicalType::Enum | LogicalType::Other => true,
+        LogicalType::Decimal | LogicalType::Json | LogicalType::Enum | LogicalType::Other => true,
     };
     if ok {
         Ok(v.clone())

@@ -158,6 +158,7 @@ pub(crate) enum RangeKind {
     Date,
     Int,
     Float,
+    Decimal,
     Text,
 }
 
@@ -166,7 +167,7 @@ impl RangeKind {
     pub(crate) fn input(self) -> &'static str {
         match self {
             RangeKind::Day | RangeKind::Date => "date",
-            RangeKind::Int | RangeKind::Float => "number",
+            RangeKind::Int | RangeKind::Float | RangeKind::Decimal => "number",
             RangeKind::Text => "text",
         }
     }
@@ -186,6 +187,7 @@ pub(crate) fn range_kind(slug: &str, cols: &[Column], name: &str) -> Result<Rang
         Some(Column::Field { logical_type, .. }) => match logical_type {
             T::Int => Ok(RangeKind::Int),
             T::Float => Ok(RangeKind::Float),
+            T::Decimal => Ok(RangeKind::Decimal),
             T::Text => Ok(RangeKind::Text),
             T::Date => Ok(RangeKind::Date),
             other => Err(refuse(&format!(

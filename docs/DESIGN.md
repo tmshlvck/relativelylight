@@ -163,6 +163,18 @@ Usage lives in the guides; open work is in [TODO.md](TODO.md).
   way to store an instant. A recurring time ("every day at 10:00 in Prague") is a rule, a wall-clock
   time plus a zone name, and its occurrences are instants; no storage type answers it, so none is
   bent to.
+- **An exact decimal is text from the input to the bind** ([CRUD.md → Money](CRUD.md#money)). A
+  `NUMERIC` column holds money, and money mustn't pass through a binary float. The crate used to
+  read one as a `Float`, which bound an `f64`: that rounded a price on its way in, and a
+  `rust_decimal::Decimal` field refused the value outright, so no money field could be saved. It
+  is now `LogicalType::Decimal`. The typed text is parsed once, strictly (one decimal point and no
+  separators, since a comma is a different number in different countries), and bound as a
+  `Decimal`. In JSON it is a string (`rust_decimal`'s own serde form), because a JSON number is
+  an `f64` to `serde_json` and to most other readers. The column's scale is checked by the crate,
+  not left to the database: PostgreSQL rounds a value with too many decimal places without a
+  word. `with-rust_decimal` is not a feature (principle 3): it is one of SeaORM's defaults and
+  costs no extra crates. A build without it would quietly fall back to floats, the one thing a
+  money column must not do. `BigDecimal` waits for an app that needs more than 28 digits.
 
 ## auth
 

@@ -32,6 +32,9 @@ pub(crate) enum Widget {
     Text { value: String, kind: &'static str, placeholder: String },
     Textarea { value: String, rows: u16 },
     Number { value: String, step: &'static str },
+    /// An exact decimal: a text input with the numeric keyboard, so nothing steps it by 1 or reads
+    /// it as a float on the way (`docs/CRUD.md` → Money).
+    Decimal { value: String },
     Range { value: String, min: f64, max: f64, step: f64 },
     Switch { on: bool },
     Select { options: Vec<Opt>, blank: bool },
@@ -243,6 +246,7 @@ async fn widget(
                 (_, LogicalType::Bool) => Widget::Switch { on: value == "true" },
                 (_, LogicalType::Int) => Widget::Number { value, step: "1" },
                 (_, LogicalType::Float) => Widget::Number { value, step: "any" },
+                (_, LogicalType::Decimal) => Widget::Decimal { value },
                 // A calendar date: the browser's date picker, which posts `YYYY-MM-DD` — the one
                 // form the engine accepts. No zone: a date is the same day for every viewer.
                 (_, LogicalType::Date) => Widget::Text { value, kind: "date", placeholder: String::new() },

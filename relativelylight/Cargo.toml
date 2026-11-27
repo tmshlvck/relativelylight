@@ -24,7 +24,9 @@ async-trait = { workspace = true }
 http = "1"                       # the `authz` gate trait takes `http::HeaderMap` (no axum needed)
 # `with-chrono` binds a `Date` as a date; `serde` makes SeaORM's `ChronoUnixTimestamp` (an instant as
 # Unix seconds) serialize as an `i64`, which the engine reads every model through (docs/TIME.md §1).
-sea-orm = { workspace = true, features = ["with-chrono", "serde"] }
+# `with-rust_decimal` binds a `NUMERIC` / `DECIMAL` column as a `rust_decimal::Decimal`, never an `f64`
+# (docs/CRUD.md → Money). One of SeaORM's own defaults, named so it can't go missing.
+sea-orm = { workspace = true, features = ["with-chrono", "with-rust_decimal", "serde"] }
 axum = "0.8"                     # always on: every surface is an axum handler or extractor
 askama = { version = "0.16", default-features = false, features = ["derive", "std"] } # no `config`: it reads askama.toml with the unmaintained basic-toml
 csv = "1"                        # the table's import and export
@@ -55,7 +57,9 @@ webauthn-rs-proto = "0.6.2"
 serde_cbor_2 = "0.13"
 crypto-glue = "0.2.2"                 # the soft token's attestation CA as PEM, for `Passkeys::attestation_ca`
 tokio = { workspace = true }
-sea-orm = { workspace = true, features = ["sqlx-sqlite", "runtime-tokio-rustls"] } # in-memory SQLite for the auth/engine tests
+# In-memory SQLite for the auth/engine tests; PostgreSQL for the decimal checks when
+# `RL_TEST_POSTGRES_URL` is set (crud/decimal_tests.rs).
+sea-orm = { workspace = true, features = ["sqlx-sqlite", "sqlx-postgres", "runtime-tokio-rustls"] }
 tower = { version = "0.5", features = ["util"] }  # ServiceExt::oneshot — drive the routers without a socket
 axum = "0.8"
 # The fake OIDC provider the SSO callback tests run against (auth/sso_tests.rs): a signing key generated

@@ -14,6 +14,12 @@
   {%- when Widget::Number with { value, step } %}
   <input class="form-control{% if !f.error.is_empty() %} is-invalid{% endif %}" id="f-{{ f.name }}"
          type="number" step="{{ step }}" name="{{ f.name }}" value="{{ value }}">
+  {%- when Widget::Decimal with { value } %}
+  {#- Text, not `type="number"`: the value is posted exactly as typed. The pattern is the server's
+      own rule (`crud::parse_decimal`), said early: a sign, digits, one decimal point. -#}
+  <input class="form-control{% if !f.error.is_empty() %} is-invalid{% endif %}" id="f-{{ f.name }}"
+         type="text" inputmode="decimal" pattern="[+\-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)"
+         name="{{ f.name }}" value="{{ value }}">
   {%- when Widget::Range with { value, min, max, step } %}
   <div class="d-flex align-items-center gap-2">
     <input class="form-range" id="f-{{ f.name }}" type="range" name="{{ f.name }}" value="{{ value }}"

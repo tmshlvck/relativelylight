@@ -145,7 +145,7 @@ Registered entities need a **single-column primary key**, **single-column to-one
 All run on port 3000, so run one at a time; the database ones use a seeded in-memory SQLite:
 
 ```bash
-cargo run -p crud-example            # Table/Form on your own pages, CSV, timezones, the relation picker
+cargo run -p crud-example            # Table/Form on your own pages, CSV, timezones, money (NUMERIC), the relation picker
 cargo run -p relationfield-example   # the admin's relation input in a hand-written form
 cargo run -p adminpanel-example      # Admin behind login + 2FA (admin / password)
 cargo run -p auth-example            # an intranet-app skeleton: login (password, 2FA, passkey, SSO), dashboard, admin, profile (admin|alice / password)

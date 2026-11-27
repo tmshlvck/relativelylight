@@ -6,12 +6,13 @@ pub mod entities {
     pub mod event;
     pub mod post;
     pub mod post_tag;
+    pub mod product;
     pub mod profile;
     pub mod tag;
     pub mod user;
 }
 
-pub use entities::{author, event, post, post_tag, profile, tag, user};
+pub use entities::{author, event, post, post_tag, product, profile, tag, user};
 
 use sea_orm::{
     ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbErr,
@@ -53,6 +54,7 @@ pub async fn setup() -> Result<DatabaseConnection, DbErr> {
     create_table(&db, tag::Entity).await?;
     create_table(&db, post_tag::Entity).await?;
     create_table(&db, event::Entity).await?;
+    create_table(&db, product::Entity).await?;
     seed(&db).await?;
     Ok(db)
 }
@@ -212,6 +214,26 @@ async fn seed(db: &DatabaseConnection) -> Result<(), DbErr> {
             name: Set((*name).into()),
             happens_at: Set(happens_at.map(at)),
             rsvp_by: Set(rsvp_by.and_then(|(y, m, d)| Date::from_ymd_opt(y, m, d))),
+        }
+        .insert(db)
+        .await?;
+    }
+
+    // The money demo's price list (registered by `crud-example`): prices an `f64` can't hold
+    // exactly, and weights with as many decimal places as they need.
+    let products: &[(&str, &str, Option<&str>)] = &[
+        ("Paper clip", "0.10", Some("0.0004")),
+        ("Stapler", "12.50", Some("0.35")),
+        ("Desk lamp", "39.99", Some("1.2")),
+        ("Office chair", "1234.56", Some("14.865")),
+        ("Gift card", "25.00", None),
+    ];
+    for (i, (name, price, weight)) in products.iter().enumerate() {
+        product::ActiveModel {
+            id: Set(i as i32 + 1),
+            name: Set((*name).into()),
+            price: Set(price.parse().expect("a decimal")),
+            weight_kg: Set(weight.map(|w| w.parse().expect("a decimal"))),
         }
         .insert(db)
         .await?;

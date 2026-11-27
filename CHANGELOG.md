@@ -11,6 +11,28 @@ is easy to miss in a diff.
 
 ## Unreleased
 
+### Changed (breaking)
+
+- **A `NUMERIC` / `DECIMAL` column is exact** ([CRUD.md → Money](docs/CRUD.md#money)). It was read
+  as a `Float` and bound as an `f64`, so a `rust_decimal::Decimal` field could not be saved at all,
+  through a form, `Admin` or an import. It is now the new `LogicalType::Decimal`. The value is
+  carried as text (`"12.50"` in a row, a write body, `FmtCtx::value()`, `on_read` / `on_write`, the
+  CSV and the edit form) and bound as a `Decimal`. It never passes through an `f64` on create,
+  update, filter, range, sort, search, import or export. What is accepted is an optional sign,
+  digits and one decimal point. A decimal comma, a thousands separator and an exponent are
+  refused, and so is a value with more decimal places than the column's scale
+  (`at most 2 decimal places`) or more digits than its precision. Nothing is rounded. The form's
+  input is a text input with `inputmode="decimal"` in place of `type="number"`. `LogicalType` is
+  now `#[non_exhaustive]`, and `crud::parse_decimal` reads a decimal the way the crate does.
+  `Float` / `Double` columns are unchanged. **Upgrade:** a `match` on `LogicalType` gains a
+  wildcard arm, and code that read a decimal column's value as a number (`as_f64()` in a validator,
+  a formatter or a codec) reads its text with `parse_decimal`
+  ([MIGRATION-0.6.md §1](docs/MIGRATION-0.6.md#1-a-numeric-column-is-an-exact-decimal)).
+
+### Added
+
+- `examples/crud` has a price list at `/product`, with `NUMERIC(10, 2)` prices and weights.
+
 ## [0.5.0] — 2026-11-22
 
 ### Changed (breaking)

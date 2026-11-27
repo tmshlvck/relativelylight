@@ -167,7 +167,7 @@ There is no `impl Into<ColumnName>` that would let you drop the `.as_str()`. Rus
 pub struct MetaField {
     // introspected (informational):
     pub name: String,
-    pub logical_type: LogicalType,   // Int | Float | Bool | Text | Date | DateTime | Uuid | Json | Enum | Other
+    pub logical_type: LogicalType,   // Int | Float | Decimal | Bool | Text | Date | DateTime | Uuid | Json | Enum | Other
     pub is_pk: bool,
     pub is_fk: bool,
     // visibility (change freely):
@@ -243,6 +243,10 @@ For a read-only column this affects only the cell (read-only fields have no form
 **Dates and native date-times.** A calendar date (a native `Date` column) gets `<input type="date">`;
 a native date-time column is read-only. What each accepts is [TIME.md §1](TIME.md#1-storage-model).
 
+**Numbers.** `Float` is a binary float (`REAL`, `DOUBLE PRECISION`): a number input, an `f64` all
+the way. `Decimal` is an exact decimal (`NUMERIC` / `DECIMAL`, a `rust_decimal::Decimal` field), for
+money: carried as text and never through an `f64` ([Money](#money)).
+
 ### Widget overrides — picking the form input per field
 
 `display` is the general form of the datetime helper: the input a field gets is derived from its type
@@ -255,7 +259,7 @@ and these override that where the type alone can't know better. **Only the form 
 | `.datetime()` | `datetime-local` picker (+ formatted cell) | an `Int` of Unix seconds |
 | `.textarea(rows)` | `<textarea>` of `rows` rows | a text column |
 | `.radio()` | radio group over `options` | a text column with non-empty `options` |
-| `.range(min, max, step)` | slider, with the value shown beside it | `Int` or `Float`, `min < max` |
+| `.range(min, max, step)` | slider, with the value shown beside it | `Int`, `Float` or `Decimal`, `min < max` |
 | `.email()` | `<input type="email">` | a text column |
 | `.url()` | `<input type="url">` | a text column |
 
@@ -409,6 +413,7 @@ backend, so a rendered cell needs no second query:
 ```jsonc
 {
   "id": 1, "title": "Rust intro", "body": "…", "views": 100,
+  "price": "12.50",                                 // a Decimal is its text (see Money)
   "author": { "id": 1, "label": "Ada Lovelace" },   // to-one → {id,label} | null
   "tag": [ { "id": 1, "label": "rust" } ]           // to-many/N:M → array
 }
@@ -770,6 +775,58 @@ order.field("state").option_labels([("in_progress", "In-Progress")]);
 `examples/crud` shows a post's `review` status as "In review" this way. A field's `format_cell`
 still gets the stored value, and wins over the label in its column.
 
+<a id="money"></a>
+### Money: exact decimals
+
+A `NUMERIC` / `DECIMAL` column (`ColumnType::Decimal` or `Money`) is `LogicalType::Decimal`: its
+field is a `rust_decimal::Decimal`, and the value goes from the form to the database and back
+**without passing through an `f64`**. `0.1 + 0.2` is `0.3`, a price typed `1234.56` is stored as
+`1234.56`, and a quantity of `0.3` hours is never `0.29999999999999999`. There is nothing to
+configure. SeaORM's `with-rust_decimal` (one of its defaults) is always on in the crate.
+
+```rust
+#[sea_orm(column_type = "Decimal(Some((10, 2)))")]
+pub price: Decimal,          // NUMERIC(10, 2)
+pub weight_kg: Option<Decimal>, // NUMERIC, any scale
+```
+
+- **A decimal is its text**, everywhere a value is JSON: a row (`"price": "12.50"`), the body of a
+  write, `FmtCtx::value()` and `on_read` / `on_write`, the CSV cell and the edit form's input. This
+  is `rust_decimal`'s own serde form. A JSON number would be an `f64` to most readers, including
+  `serde_json`, so the crate never produces one. A write may still carry one (`"qty": 7`), which is
+  read as the text it prints as. A validator reads the value with `crud::parse_decimal`, not
+  `as_f64()`.
+- **What is accepted**: an optional sign, digits and at most one decimal **point**: `12`, `-0.30`,
+  `.5`. There is no decimal comma, no thousands separator and no exponent. `1,5` is one and a half
+  in Prague and fifteen in London, and a CSV cell can't say which. Anything else is the field's
+  error, `expected a decimal number, like 12.50`, on the form and in an import's row report, and
+  nothing is written. The value is never rounded. A value with more digits than a `Decimal` holds
+  (about 28 significant digits) is refused.
+- **The column's precision and scale are enforced by the crate**, with a readable error. PostgreSQL
+  would round `1.234` into `NUMERIC(10, 2)` as `1.23`, and answer a value too large with a bare
+  "numeric field overflow". So `1.234` there is `at most 2 decimal places`, and `123456789.5` is
+  `too large: at most 8 digits before the decimal point`. Trailing zeros don't count: `1.500` fits.
+  An unconstrained `NUMERIC` takes any scale.
+- **The form input** is a text input with `inputmode="decimal"` (the numeric keyboard on a phone)
+  and a `pattern` of the rule above. It is not `type="number"`, whose spinner steps by 1 and whose
+  value a browser may read as a float. A range filter's bounds are number inputs with `step="any"`,
+  read server-side by the same rule.
+- **Filters, ranges, sort and search compare numbers.** `filter[price]=0.30` is bound as a decimal
+  and finds a stored `0.3`. A value that isn't a decimal matches nothing. `9.5` sorts before
+  `10.25`. Search matches the number as the database prints it.
+- **On SQLite a decimal is a `REAL`.** SQLite has no exact type: under SeaORM's schema
+  (`real(10, 2)`) a value is kept as a float, and SeaORM reads it back through one. It is exact to
+  15 significant digits, and the scale isn't kept: `12.50` reads back as `12.5`, the same number.
+  Format the cents in `format_cell`, as `examples/crud` does (`{d:.2}` on the parsed value). A
+  hand-written `NUMERIC` column (NUMERIC affinity) stores a whole number as an INTEGER, which
+  SeaORM can't read into a `Decimal` at all: use `REAL` affinity there. PostgreSQL keeps every
+  digit and the scale.
+- **`rust_decimal` only.** A `BigDecimal` field (`with-bigdecimal`) is not supported. Its write is
+  refused with `invalid value`, never stored through a float. An `f64` field mapped to a `Decimal`
+  column is refused the same way: make the field a `Decimal`.
+
+`examples/crud` has a price list at `/product`, with a money column and a weight.
+
 ## Columns
 
 `Engine::columns(slug) -> Vec<Column>` is the structural description the UI renders from — and the
@@ -1089,6 +1146,7 @@ both ends.
 |---|---|---|
 | integer with `.datetime()` | dates, **in the viewer's zone** | Unix seconds: "from" is the first second of that day there, "to" the **last** — the day is inclusive |
 | `Int` / `Float` | numbers | numbers |
+| `Decimal` | numbers (`step="any"`) | exact decimals: `9.50` to `10.25` holds both ends ([Money](#money)) |
 | `Date` | dates | dates, bound as dates (a bound that is no date matches nothing) |
 | `Text` | text | the database's collation |
 

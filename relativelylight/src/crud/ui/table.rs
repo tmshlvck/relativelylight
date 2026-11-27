@@ -918,7 +918,7 @@ impl<'a> Table<'a> {
                 kind: kind.input(),
                 step: match kind {
                     RangeKind::Int => "1",
-                    RangeKind::Float => "any",
+                    RangeKind::Float | RangeKind::Decimal => "any",
                     _ => "",
                 },
                 from,
@@ -1247,6 +1247,8 @@ fn range_bounds(kind: RangeKind, from: &str, to: &str, tz: &Tz) -> (Option<Strin
                 .map(|(first, last)| if upper { last } else { first }.to_string()),
             RangeKind::Int => raw.parse::<i64>().ok().map(|n| n.to_string()),
             RangeKind::Float => raw.parse::<f64>().ok().filter(|f| f.is_finite()).map(|f| f.to_string()),
+            // Kept as typed once it reads as a decimal: no float on the way to the comparison.
+            RangeKind::Decimal => crate::crud::parse_decimal(raw).map(|d| d.to_string()),
             RangeKind::Date => raw
                 .parse::<jiff::civil::Date>()
                 .ok()
