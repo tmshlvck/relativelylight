@@ -41,6 +41,19 @@ impl Crud {
         self
     }
 
+    /// Check what the database checks only when it runs: every registered model's label
+    /// ([`MetaModel::label_sql`]) is run once over no rows. Call it after registering, before
+    /// [`into_engine`](Crud::into_engine), and fail the startup on an error — it names the model:
+    ///
+    /// ```ignore
+    /// crud.check().await?;
+    /// ```
+    ///
+    /// Without it, a broken label is found by the first page that reads it, as a backend error.
+    pub async fn check(&self) -> crate::crud::Result<()> {
+        self.registry.check().await
+    }
+
     /// The underlying backend-agnostic engine — what the UI components render from, and what an app
     /// publishing its own JSON API would call.
     pub fn engine(&self) -> &Engine {

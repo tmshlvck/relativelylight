@@ -56,15 +56,18 @@ add labels/help/defaults, attach validators, or declare N:M.
 | `.relation(name)` / `.relations()` | mut / read | Tweak / iterate a relation. |
 | `.relate(&other)` | mut | Declare a relation to another model — **required for N:M**. Chainable. |
 | `slug: String` | field | URL segment; default `slugify(table_name)`. Override before register. |
-| `row_label: Box<dyn Fn(&Value) -> String + ...>` | field | Row's display label; default fallback chain (below). |
-| `.label_columns(cols, sep)` / `.label_column(col)` | mut | Label rows by columns joined by `sep` — and let *other* entities sort and search by a relation pointing here (below). |
+| `row_label: Box<dyn Fn(&Value) -> String + ...>` | field | Row's display label; default fallback chain ([row labels](#row-labels)). |
+| `.label_sql(sql)` | mut | Label rows by an SQL expression the database computes, which can read other tables — and let *other* entities sort and search by a relation pointing here ([row labels](#row-labels)). |
+| `.label_columns(cols, sep)` / `.label_column(col)` | mut | The same for a label made of this row's columns, joined by `sep`, with no SQL to write. |
 | `validate_row: Option<...>` | field | Cross-field validator (see [validation](#validation--transforms)). |
 | `.view_path(t)` / `.picker_create(b)` / `.picker_create_fields([…])` / `.row_class(f)` | mut | The [entity as a whole](#entity-wide-settings): its rows' own page, "+ New", a row's CSS class. |
 | `.constraint_message(name, words)` | mut | What a form says when the database refuses a write through constraint `name` ([below](#when-the-database-refuses-a-write)). |
 
 `Crud::register(mm, gate)` consumes the model and takes its authorization gate (`authz::Open` for
 ungated — see [docs/AUTH.md](AUTH.md)). FK relations need no `relate`; `relate` exists only because
-SeaORM can't enumerate N:M — it names the target type once.
+SeaORM can't enumerate N:M — it names the target type once. After registering, `crud.check().await?`
+runs what the database checks only when it runs ([a label's SQL](#row-labels)), so a mistake stops
+the startup, naming the model.
 
 ```rust
 let mut post = MetaModel::new(post::Entity);
@@ -76,25 +79,67 @@ post.row_label = Box::new(|row| row["title"].as_str().unwrap_or_default().to_str
 post.relate(&tag);
 ```
 
-**Row label** (used in relation links, terse rows, pickers): default is the first present of
-`name | title | username | bio | label`, else `#<pk>`. Reassign the closure to override.
+<a id="row-labels"></a>
 
-**Labels, sorting and search.** Another entity can sort and [search](#search) by a relation
-pointing here (`?sort=author` orders by the author's name, not `author_id`), but only if the label
-is made of columns, which SQL can then rebuild. Declare them, joined as shown; a closure reading one
-column is recognised too, by probing it once at registration:
+### Row labels
+
+A row's **label** is how another table shows and picks it: in a relation's cell and the View, a
+`<select>`'s options, the picker's list, a chip, a filter's dropdown, an exported relation. The
+default is the first present of `name | title | username | bio | label`, else `#<pk>`.
+
+Declare it **in SQL** when it can be sorted and searched by too: another entity then sorts by a
+relation pointing here (`?sort=author` orders by the author's label, not `author_id`) and
+[searches](#search) by it. Made of this row's columns, no SQL is written:
 
 ```rust
 person.label_columns(["first_name", "last_name"], " ");                   // "Jan Novak"
 aircraft.label_columns(["manufacturer", "type"], ": ");                   // "Boeing: 737"
 author.label_column("name");                                              // one column
-author.row_label = Box::new(|r| r["name"].as_str().unwrap_or_default().into()); // probed: the same
+```
+
+**`label_sql`** is the rest: a label from **other tables**, which is what tells two rows apart when
+their own columns don't. A licence is `CZ.66.1234 (Jan Novak)`, a work log item
+`ACE-WO-202611-0001: Replace left main wheel`:
+
+```rust
+license.label_sql(
+    "{self}.number || coalesce(' (' || (SELECT p.first_name || ' ' || p.last_name \
+                                        FROM person p WHERE p.id = {self}.person_id) || ')', '')",
+);
+work_log.label_sql(
+    "(SELECT w.number FROM work_order w WHERE w.id = {self}.work_order_id) || ': ' || {self}.work_done",
+);
+```
+
+- **`{self}`** is this table, quoted. When a relation sorts by the label it is the joined table's
+  alias, so a table pointing at itself works. The expression's own subqueries use aliases of their
+  own (`person p`). A label two tables away is one more subquery, with nothing to declare on the
+  table in between.
+- **It is text, read in the same `SELECT` as the rows**: no query of its own, for a page or a
+  select of five hundred options. It runs for the rows read and, in a search, for each row searched.
+- **It is no column**: not in the table, the form or a CSV import, never written. A NULL label
+  shows blank, so `coalesce` the optional parts, as above.
+- **The SQL is the app's**, so it must run on the app's database (`||` and `coalesce` do on SQLite
+  and PostgreSQL). `crud.check().await?` runs every label once at startup.
+- **It shows what the expression reads**, gate or no gate: a caller who may read licences but not
+  people still sees the holder's name, as with any relation's label. Write the label as what every
+  reader of the entity may see.
+
+`label_columns` is the same thing written for you: one column is that column (it sorts as its type,
+numbers as numbers), several are their text joined (`COALESCE(CAST(c AS TEXT), '') || sep || …`),
+shown and sorted as that text. Either one replaces `row_label`. Assigning `row_label` afterwards
+changes the text shown, not what sorts and searches.
+
+**A label in code** is a `row_label` closure. One that reads one column is recognised, by probing it
+once at registration, and sorts and searches as `label_column` would. Anything else labels rows
+only: relations pointing at it report `sortable: false` and are not searched by it.
+
+```rust
+author.row_label = Box::new(|r| r["name"].as_str().unwrap_or_default().into()); // probed: one column
 author.row_label = Box::new(|r| format!("{} <{}>", r["name"], r["email"]));     // code: label only
 ```
 
-The last form still labels rows; relations pointing at it report `sortable: false` and are not
-searched. Sorting by a label of several columns orders by them in turn. An unknown column panics,
-like `field`.
+An unknown column in `label_columns` panics, like `field`.
 
 <a id="entity-wide-settings"></a>
 
@@ -485,9 +530,9 @@ one for the query that fetches page 1 and the query that fetches page 2 — so r
 pages while others are never shown. `NULL`s sort last on every backend (SQLite would otherwise put them
 first on `ASC`, PostgreSQL last); text ordering follows the database's collation.
 
-**Sorting by a relation** turns `?sort=author` into `ORDER BY author.name` through a left join, so the
-list is ordered by the label the cell *shows* rather than the foreign key behind it. It needs the
-target to know which column its label comes from — see [`label_column`](#metamodele) — and applies to
+**Sorting by a relation** turns `?sort=author` into an `ORDER BY` on the author's label through a left
+join, so the list is ordered by the label the cell *shows* rather than the foreign key behind it, the
+rows with none last. It needs the target's label in SQL — see [row labels](#row-labels) — and applies to
 a **to-one that owns its FK** only: a row has many tags, so there is no single label to order it by,
 and to-many/N:M report `sortable: false` and refuse an attempt. Each column carries `sortable`, so the
 UI knows which headers to make links without guessing.
@@ -501,7 +546,7 @@ of a branch per field and relation):
 | text, numbers, a `Date`, a UUID | the text it prints as (`123` finds `1234`) |
 | a choice | its value, or its label (`in rev` finds `review` shown as "In review") |
 | a `.datetime()` instant | only when `term` names a period: `2026`, `2026-03`, `2026-03-05`, `2026-03-05 14`, `2026-03-05 14:30`, read in the viewer's zone |
-| the row's own label, a relation | the label as shown ([labels made of columns](#metamodele)), through a subquery: to-one, to-many and N:M |
+| the row's own label, a relation | the label as shown ([a label in SQL](#row-labels)), through a subquery: to-one, to-many and N:M |
 
 Never a hidden or write-only field. Opt out with `model.field("notes").searchable = false` or
 `model.relation("author").searchable = false`. Booleans, JSON, a native date-time, a label built
@@ -896,7 +941,7 @@ pub enum Column {
 
 Columns are **ordered**: a to-one relation appears in place of its FK column; inverse/N:M relations
 are appended; hidden columns are omitted. `sortable` says whether `?sort=<name>` is accepted (false
-for `Json`/`Other` fields, and for a relation whose target has no known label column).
+for `Json`/`Other` fields, and for a relation whose target's label isn't known in SQL).
 
 Each variant is one arm of the renderer's `match`, which is the point of doing this in Rust: adding a
 `LogicalType` or a `FieldDisplay` is a compile error in every place that must handle it, where the

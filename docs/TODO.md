@@ -22,6 +22,9 @@ Open work, highest impact first, and the only place for it. `- [ ]` is work to d
   DESIGN.md → crud says how it would extend). Wait for a form that can't fix the other field
   first, as CLIMB does by asking for the airline.
 - [ ] **`RelationField::choices`**, the same narrowing for an app's own form, if one needs it.
+- [ ] **Drop `label_columns` for `label_sql`?** It is now `label_sql` written for you (one column
+  bare, several joined as text). Keeping it costs little and spares a SQL string for the common
+  case; dropping it leaves one way to declare a label. Decide once CLIMB has its `label_sql` labels.
 - **"+ New" on a narrowed relation stays hidden** until an app needs a new row to join the filter
   from the dialog (a hook saying how, e.g. linking the address to the airline).
 - **`Table` stays one type** — no split into `List`/`Search`/… pieces; the per-action switches

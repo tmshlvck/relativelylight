@@ -40,9 +40,29 @@ is easy to miss in a diff.
   `Conflict` (`409`) where it was a `500`. `Engine` itself still returns `Error::Conflict`.
   **Upgrade:** `Error::Conflict(msg)` becomes `Error::Conflict(c)` with `c.db_message`
   ([MIGRATION-0.6.md §2](docs/MIGRATION-0.6.md#2-a-database-refusal-is-a-conflict-and-a-form-shows-it)).
+- **A label of several columns (`label_columns`) is one SQL expression** ([CRUD.md → Row
+  labels](docs/CRUD.md#row-labels)): its columns' text joined by the separator, as `label_sql`
+  would write it. A relation sorted by it orders by the joined text, not by each column in turn
+  (the same order for names, unless a collation ignores the spaces). The text shown is the
+  database's for each column (`CAST(col AS TEXT)`), the same as before for text, integers and dates;
+  a boolean or float column can read differently (SQLite gives `1`, not `true`). A one-column label
+  is unchanged. **Upgrade:** a label of several non-text columns that should read as before becomes
+  a `label_sql` that formats them
+  ([MIGRATION-0.6.md §3](docs/MIGRATION-0.6.md#3-a-label-of-several-columns-is-their-joined-text)).
 
 ### Added
 
+- **A row label computed in the database: `MetaModel::label_sql`** ([CRUD.md → Row
+  labels](docs/CRUD.md#row-labels)). An SQL expression, `{self}` standing for the table, that can
+  read other tables: a licence labelled `CZ.66.1234 (Jan Novak)` by its holder, a work log item by
+  its work order's number. It is read in the same `SELECT` as the rows, with no query of its own, and
+  shown in every relation cell, select option, picker row, chip and exported relation pointing at the
+  entity. A relation pointing there sorts by it (`?sort=license`) and the search box finds by it
+  ("Novak"), and so does the entity's own table and picker. It is never a column and never written.
+  `examples/crud` labels posts "Title — Author".
+- **`Crud::check()`**: runs every model's label once over no rows, so a broken `label_sql` stops the
+  startup with the model's name instead of failing the first page that reads it. Call
+  `crud.check().await?` after registering.
 - **`Form::choices`: a relation offers only the target rows matching a filter**, per request ([CRUD.md → Choices](docs/CRUD.md#choices)):
   `.choices("customeraddress", [("operator", 7)])`. The filter is the target's `filter[…]`. The
   `<select>` and the multi-select list only the matching rows, and the picker past

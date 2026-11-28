@@ -32,6 +32,11 @@ mod gate_tests;
 #[cfg(test)]
 mod list_tests;
 
+/// A row label computed in the database (`label_sql`): every surface showing it, sort, search,
+/// never written, `Crud::check`, and no query of its own.
+#[cfg(test)]
+mod label_sql_tests;
+
 /// Relation reads over a real database: what each kind resolves to, the inverse cap, and a page's
 /// query count staying flat as its rows grow.
 #[cfg(test)]
