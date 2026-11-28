@@ -129,9 +129,9 @@ async fn engine(configure: impl FnOnce(&mut MetaModel<post::Entity>)) -> Engine 
         db.execute_unprepared(stmt).await.unwrap();
     }
     let mut a = MetaModel::new(author::Entity);
-    a.label_columns(["first_name", "last_name"], " ");
+    a.label_sql("{self}.first_name || ' ' || {self}.last_name");
     let mut t = MetaModel::new(tag::Entity);
-    t.label_columns(["kind", "name"], ": ");
+    t.label_sql("{self}.kind || ': ' || {self}.name");
     let mut p = MetaModel::new(post::Entity);
     p.label_column("title");
     p.relate(&t);
@@ -225,12 +225,12 @@ async fn the_table_reads_the_period_in_the_viewers_zone() {
 }
 
 #[tokio::test]
-async fn a_relation_sorts_by_its_label_columns_in_turn() {
+async fn a_relation_sorts_by_a_label_of_several_columns() {
     let e = engine(|_| {}).await;
     let q = ListQuery { sort: vec![("author".into(), false)], per_page: 50, ..Default::default() };
     let page = e.list("post", &q, false).await.unwrap();
     let ids: Vec<i64> = page.data.iter().map(|r| r.id.as_i64().unwrap()).collect();
-    // Eva Svoboda before Jan Novak (first names first), the post with no author last.
+    // "Eva Svoboda" before "Jan Novak" (the joined text), the post with no author last.
     assert_eq!(ids, [2, 1, 3]);
     let label = |row: &Value| row["author"]["label"].as_str().map(String::from);
     assert_eq!(label(page.data[0].row.as_ref().unwrap()).as_deref(), Some("Eva Svoboda"), "shown joined");

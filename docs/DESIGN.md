@@ -85,7 +85,8 @@ Usage lives in the guides; open work is in [TODO.md](TODO.md).
   the entity; only N:M is declared (`relate`), because SeaORM can't enumerate it.
 - **The `Accessor` seam is type erasure.** `Arc<dyn Accessor>` lets one `Engine` hold entities of
   different Rust types. Relation resolution and projection are database work, so they stay behind
-  it, in the SeaORM backend, a page at a time (one query per relation). It is not a stability
+  it, in the SeaORM backend, a page at a time (one query per relation, two for an N:M: its
+  junction, then its targets). It is not a stability
   promise: `Accessor` and `Column` may gain members in any release.
 - **One implementation of the UI.** `Form`, `Table` and `Admin` share their code, and a filter governs
   the listing, the export and the bulk delete alike, so no control acts on a wider set than the one
@@ -103,8 +104,19 @@ Usage lives in the guides; open work is in [TODO.md](TODO.md).
   (`?pick=post.author&show=3`), so a link can't name an unrelated table, and each is gated on the
   target as the target's own table would be. After an edit the script renames the links in place
   rather than reloading, since a reload would lose a form being filled in underneath.
+- **A row's label is one SQL expression** (`label_sql`, or `label_column` for one column), read in
+  the same `SELECT` as the rows: SeaORM doesn't know it, so it is an extra selected column read
+  beside the typed `Model` (`FromQueryResult`), and the row keeps the shape every codec and
+  formatter depends on. Not a closure, since the database must sort and search by it; not a query
+  per row, nor one per page. Not a generic computed column either: CLIMB's cases were all labels,
+  and a relation's cell already shows another table's data. Not a database view as a read model:
+  that would mean a second entity per table, its fields mapped to the first, and a view that drifts
+  when the table gains a column. An app that wants the SQL in a migration writes a view and reads it
+  from the label (`(SELECT label FROM license_label v WHERE v.id = {self}.id)`). Several columns
+  are written in SQL too (`label_columns` was removed in 0.6): a second way to say
+  `a || ' ' || b`, with its own sort and its own Rust join, wasn't worth a separator argument.
 - **Search matches what is printed**, in one query: an `OR` of a substring branch per field, and a
-  subquery per relation on its label rebuilt in SQL (hence labels declared as columns). Subqueries,
+  subquery per relation on its label in SQL (hence labels declared in SQL). Subqueries,
   not joins, so no row repeats and "delete all matching" stays a plain `DELETE … WHERE`. Instants
   are the exception the database can't print in a viewer's zone: a term naming a period finds them.
   It sees only what the table shows: a hidden field searched is an oracle on its value.

@@ -247,8 +247,8 @@ async fn a_pages_query_count_does_not_grow_with_its_rows() {
     let (large, p) = cost(&engine, &queries, "post", &page(200)).await;
     assert_eq!(p.data.len(), 200);
     assert_eq!(large, small, "a page of 200 cost {large} queries, a page of 2 cost {small}");
-    // count + page + one per relation (author, tag)
-    assert_eq!(small, 4);
+    // count + page + the authors + the tags (their junction rows, then the tags)
+    assert_eq!(small, 5);
 
     let (authors, _) = cost(&engine, &queries, "author", &page(200)).await;
     assert_eq!(authors, 3, "count + page + the inverse posts");
@@ -270,8 +270,8 @@ async fn an_unpaginated_listing_resolves_past_the_in_list_chunk() {
     for r in rows(&p).iter().filter(|r| r["id"].as_i64().unwrap() >= 10) {
         assert_eq!(r["author"]["label"], format!("a{}", r["id"]));
     }
-    // the rows + three chunks of authors + three of tags
-    assert_eq!(n, 7);
+    // the rows + three chunks of authors + three of tag links + the two tags they name
+    assert_eq!(n, 8);
 }
 
 // ---- the inverse cap ----

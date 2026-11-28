@@ -15,12 +15,12 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, ColumnType, Condition, ConnectionTrait, DatabaseConnection,
     DbErr, EntityName, EntityTrait, IdenStatic, Identity, IntoActiveModel, Iterable, ModelTrait,
     Order, PaginatorTrait, PrimaryKeyToColumn, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
-    Related, RelationDef, RelationTrait, RelationType, SqlErr, TransactionTrait, Value as DbValue,
+    Related, RelationDef, RelationTrait, RelationType, Select, SelectModel, Selector, SqlErr,
+    TransactionTrait, Value as DbValue,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::marker::PhantomData;
 use std::sync::{Arc, RwLock, Weak};
 
 impl From<DbErr> for Error {
@@ -242,31 +242,79 @@ fn decimal_fits(ct: &ColumnType, v: Value) -> std::result::Result<Value, String>
     Ok(v)
 }
 
-/// A label made of columns: their values joined by `sep`, in Rust for display and in SQL to search.
+/// A row's label as one SQL expression over its table, written with `{self}` for that table: what the
+/// database computes beside the row to show it ([`LABEL_AS`]), and what a relation pointing here
+/// sorts and searches by. Made by [`label_sql`](MetaModel::label_sql), by
+/// [`label_column`](MetaModel::label_column), or found at registration when `row_label` reads one
+/// column.
 #[derive(Clone)]
 struct Label {
-    cols: Vec<String>,
-    sep: String,
+    sql: String,
+    /// One bare column (`{self}."title"`): it sorts as its type, and its table already searches it
+    /// as a field.
+    bare: bool,
 }
 
+/// The placeholder for the label's own table in [`Label::sql`].
+const SELF: &str = "{self}";
+
+/// The column alias the label is selected under, and the key it is kept under in a raw row. No
+/// entity has a column called that: a control character can't be in a Rust identifier.
+const LABEL_AS: &str = "\u{1}rl_label";
+
 impl Label {
-    /// The label of a row, as shown.
-    fn of(&self, row: &Value) -> String {
-        self.cols.iter().map(|c| text(row.get(c))).collect::<Vec<_>>().join(&self.sep)
+    fn column(col: &str) -> Self {
+        Self { sql: format!("{SELF}.{}", quote_ident(col)), bare: true }
     }
 
-    /// The same text in SQL, on `table`'s columns: `COALESCE(CAST(c AS TEXT), '')`, joined by `sep`.
-    fn sql(&self, table: &str) -> Expr {
-        use sea_orm::sea_query::{BinOper, ExprTrait, Func};
-        let part = |c: &String| -> Expr {
-            Func::coalesce([as_text(Expr::col((Alias::new(table), Alias::new(c)))), Expr::val("")]).into()
-        };
-        let mut parts = self.cols.iter().map(part);
-        let first = parts.next().unwrap_or_else(|| Expr::val(""));
-        parts.fold(first, |acc, p| {
-            acc.binary(BinOper::Custom("||"), Expr::val(self.sep.clone()))
-                .binary(BinOper::Custom("||"), p)
+    /// The expression on `table` (a table's name or a join's alias), as written.
+    fn on(&self, table: &str) -> Expr {
+        Expr::cust(format!("({})", self.sql.replace(SELF, &quote_ident(table))))
+    }
+
+    /// The expression on `table` as the text it is shown as.
+    fn text(&self, table: &str) -> Expr {
+        as_text(self.on(table))
+    }
+}
+
+/// `name` as a quoted SQL identifier, as SQLite and PostgreSQL read one.
+fn quote_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// The label the database computed beside a row ([`LABEL_AS`]): the `row_label` of a model whose
+/// label is SQL.
+fn computed_label(row: &Value) -> String {
+    row.get(LABEL_AS).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+/// A model read with its label beside it: the `Model` from its own columns, and the label from the
+/// extra one [`SeaAccessor::select`] adds — so the row keeps exactly the shape serde gives the
+/// `Model`, and the label costs no query of its own.
+struct Labelled<M> {
+    model: M,
+    label: Option<String>,
+}
+
+impl<M: sea_orm::FromQueryResult> sea_orm::FromQueryResult for Labelled<M> {
+    fn from_query_result(res: &sea_orm::QueryResult, pre: &str) -> std::result::Result<Self, DbErr> {
+        Ok(Self {
+            model: M::from_query_result(res, pre)?,
+            // Absent when the model has no label, so nothing was selected under the alias.
+            label: res.try_get::<Option<String>>(pre, LABEL_AS).ok().flatten(),
         })
+    }
+}
+
+impl<M: Serialize> Labelled<M> {
+    /// The raw row: the model's JSON, with the label under [`LABEL_AS`] when there is one.
+    fn raw(&self) -> Value {
+        let mut v = serde_json::to_value(&self.model).unwrap();
+        if let (Some(label), Value::Object(m)) = (&self.label, &mut v) {
+            m.insert(LABEL_AS.to_string(), Value::String(label.clone()));
+        }
+        v
     }
 }
 
@@ -332,7 +380,7 @@ fn key_to_db(v: &Value) -> DbValue {
     }
 }
 
-// ---- N:M read resolver (typed find_with_related) ----
+// ---- Reading relations ----
 
 /// Rows per `IN (…)` list: well under SQLite's bound-parameter limit, and what keeps an unpaginated
 /// export from building one statement the size of the table.
@@ -342,45 +390,7 @@ const IN_CHUNK: usize = 500;
 /// is never cut — it is edited through the same value, and a cut set would save as fewer links.
 const INVERSE_SHOWN: usize = 100;
 
-#[async_trait]
-trait NmResolver: Send + Sync {
-    /// The target rows linked to each source key, as `(text(source pk), raw target rows)`.
-    async fn read_many(&self, db: &DatabaseConnection, keys: &[Value]) -> Result<Vec<(String, Vec<Value>)>>;
-}
-
-struct RelatedResolver<E, T> {
-    target: T,
-    _pd: PhantomData<E>,
-}
-
-#[async_trait]
-impl<E, T> NmResolver for RelatedResolver<E, T>
-where
-    E: EntityTrait + Related<T> + Send + Sync + 'static,
-    E::Model: ModelTrait<Entity = E> + Serialize + Send + Sync,
-    T: EntityTrait + Copy + Send + Sync + 'static,
-    T::Model: Serialize + Send + Sync,
-{
-    async fn read_many(&self, db: &DatabaseConnection, keys: &[Value]) -> Result<Vec<(String, Vec<Value>)>> {
-        let Some(c) = pk_column::<E>() else {
-            return Ok(vec![]);
-        };
-        let mut out = Vec::with_capacity(keys.len());
-        for chunk in keys.chunks(IN_CHUNK) {
-            let vals: Vec<DbValue> = chunk.iter().map(|v| json_to_db(c.def().get_column_type(), v)).collect();
-            let rows = E::find().filter(c.is_in(vals)).find_with_related(self.target).all(db).await?;
-            for (src, targets) in rows {
-                let src = serde_json::to_value(&src).unwrap();
-                let key = text(src.get(c.as_str()));
-                out.push((key, targets.iter().map(|m| serde_json::to_value(m).unwrap()).collect()));
-            }
-        }
-        Ok(out)
-    }
-}
-
 struct Nm {
-    resolver: Arc<dyn NmResolver>,
     junction: String,
     source_col: String,
     target_col: String,
@@ -415,6 +425,9 @@ trait SeaRow: Send + Sync {
     fn pk_value(&self, key: &str) -> DbValue;
     /// The rows whose `col` is one of `vals`, in primary-key order.
     async fn list_in(&self, col: &str, vals: &[Value]) -> Result<Vec<Value>>;
+    /// Run the label's SQL once over no rows: what [`Crud::check`](super::Crud::check) asks, since
+    /// a database checks an expression only when it runs.
+    async fn check_label(&self) -> Result<()>;
 }
 
 /// Table-name → sibling row source. Holds `Weak` refs (the strong `Arc`s live in the `Engine` as
@@ -452,6 +465,15 @@ impl SeaRegistry {
     fn by_table(&self, table: &str) -> Option<Arc<dyn SeaRow>> {
         self.rows.read().unwrap().get(table).and_then(Weak::upgrade)
     }
+
+    /// Every registered model's label run once: the first that fails, named.
+    pub(super) async fn check(&self) -> Result<()> {
+        let rows: Vec<Arc<dyn SeaRow>> = self.rows.read().unwrap().values().filter_map(Weak::upgrade).collect();
+        for row in rows {
+            row.check_label().await?;
+        }
+        Ok(())
+    }
 }
 
 /// Build a `{id, label}` relation link from a raw target row. Just identity + label — no URL.
@@ -475,9 +497,9 @@ pub struct MetaModel<E: EntityTrait> {
     pub slug: String,
     pub row_label: RowLabel,
     pub validate_row: Option<RowValidator>,
-    /// The columns `row_label` joins, when the label is made of columns — what lets a relation
-    /// pointing here sort and search by it. Set by [`label_columns`](MetaModel::label_columns), or
-    /// found at registration when `row_label` reads one column. `None`: neither.
+    /// The label as SQL — what lets a relation pointing here sort and search by it. Set by
+    /// [`label_sql`](MetaModel::label_sql) or [`label_column`](MetaModel::label_column), or found
+    /// at registration when `row_label` reads one column. `None`: none of these.
     label: Option<Label>,
     table: String,
     fields: Vec<MetaField>,
@@ -489,7 +511,8 @@ pub struct MetaModel<E: EntityTrait> {
     meta: EntityMeta,
     /// `(constraint, message)`: the words for a refusal ([`constraint_message`](MetaModel::constraint_message)).
     constraint_messages: Vec<(String, String)>,
-    entity: E,
+    /// The entity the model is of: the type is what matters.
+    _entity: E,
 }
 
 impl<E: EntityTrait + EntityName> MetaModel<E> {
@@ -563,7 +586,7 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
             pk,
             meta: EntityMeta::default(),
             constraint_messages: Vec::new(),
-            entity,
+            _entity: entity,
         }
     }
 
@@ -602,24 +625,43 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
         })
     }
 
-    /// Label rows by `cols`, joined by `sep` as shown (`["first_name", "last_name"], " "` → "Jan
-    /// Novak"), and let relations pointing here sort (by the columns in turn) and search by it.
-    /// Setting `row_label` to read one column does the same for that column. Panics if a column
-    /// isn't this entity's, as [`field`](MetaModel::field).
-    pub fn label_columns<I, S>(&mut self, cols: I, sep: &str) -> &mut Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        let cols: Vec<String> = cols.into_iter().map(Into::into).collect();
-        for col in &cols {
-            if !self.fields.iter().any(|f| &f.name == col) {
-                panic!("relativelylight: no field '{col}' on '{}' to label rows by", self.slug);
-            }
+    /// Label rows by an SQL expression the database computes beside each row: several columns
+    /// (`"{self}.first_name || ' ' || {self}.last_name"`), or what a row needs when its own columns
+    /// don't say which one it is — a licence `CZ.66.1234 (Jan Novak)`, named by its holder in another
+    /// table. `{self}` stands for this table (quoted; the alias of the join when a
+    /// relation sorts by it), and the expression's own subqueries use aliases of their own:
+    ///
+    /// ```ignore
+    /// license.label_sql(
+    ///     "{self}.number || coalesce(' (' || (SELECT p.first_name || ' ' || p.last_name \
+    ///                                         FROM person p WHERE p.id = {self}.person_id) || ')', '')",
+    /// );
+    /// ```
+    ///
+    /// Read as text in the same `SELECT` as the rows, so it costs no query: every relation cell, select
+    /// option, picker row and chip pointing here shows it, sorts by it and finds by it, and so does
+    /// this entity's own search. It is no column: never in a table, a form or CSV, never written. A
+    /// NULL label shows blank, so `coalesce` the optional parts. The SQL is the app's and must run on
+    /// its database; [`Crud::check`](crate::crud::Crud::check) runs it once at startup
+    /// ([CRUD.md → Row labels](https://github.com/tmshlvck/relativelylight/blob/main/docs/CRUD.md#row-labels)).
+    pub fn label_sql(&mut self, sql: impl Into<String>) -> &mut Self {
+        self.set_label(Label { sql: sql.into(), bare: false })
+    }
+
+    /// Label rows by one of their columns, and let relations pointing here sort (as the column's
+    /// type: numbers as numbers) and search by it. A label of several columns, or of other tables, is
+    /// [`label_sql`](MetaModel::label_sql). Setting `row_label` to read one column does the same for
+    /// that column. Panics if the column isn't this entity's, as [`field`](MetaModel::field).
+    pub fn label_column(&mut self, col: &str) -> &mut Self {
+        if !self.fields.iter().any(|f| f.name == col) {
+            panic!("{}: no column '{col}' to label rows by. It has: {}", self.table, self.field_names());
         }
-        let label = Label { cols, sep: sep.to_string() };
-        let text = label.clone();
-        self.row_label = Box::new(move |row: &Value| text.of(row));
+        self.set_label(Label::column(col))
+    }
+
+    /// Make `label` the row's label, shown as the database computes it.
+    fn set_label(&mut self, label: Label) -> &mut Self {
+        self.row_label = Box::new(computed_label);
         self.label = Some(label);
         self
     }
@@ -730,15 +772,10 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
         self
     }
 
-    /// [`label_columns`](MetaModel::label_columns) with one column.
-    pub fn label_column(&mut self, col: &str) -> &mut Self {
-        self.label_columns([col], "")
-    }
-
     /// Settle the label at registration, once `row_label` is final.
     fn resolve_label_column(&mut self) {
         if self.label.is_none() {
-            self.label = probe_label_column(&self.fields, &self.row_label).map(|c| Label { cols: vec![c], sep: String::new() });
+            self.label = probe_label_column(&self.fields, &self.row_label).map(|c| Label::column(&c));
         }
     }
 
@@ -759,7 +796,6 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
         self.nm.insert(
             other.slug.clone(),
             Nm {
-                resolver: Arc::new(RelatedResolver::<E, T> { target: other.entity, _pd: PhantomData }),
                 junction,
                 source_col,
                 target_col,
@@ -1064,8 +1100,8 @@ where
         }
         let label = self.registry.by_table(&rel.target).and_then(|t| t.label()).ok_or_else(|| {
             Error::BadRequest(format!(
-                "cannot sort by '{name}': its label is not made of columns of '{}' \
-                 (declare them with MetaModel::label_columns)",
+                "cannot sort by '{name}': the database doesn't know the label of '{}' \
+                 (declare it with MetaModel::label_column or MetaModel::label_sql)",
                 rel.target
             ))
         })?;
@@ -1175,9 +1211,10 @@ where
                 any = any.add(as_text(col).is_in(labelled));
             }
         }
-        // The row's own label, when it spans columns ("Jan Novak" is in neither alone).
-        if let Some(label) = self.model.label.as_ref().filter(|l| l.cols.len() > 1) {
-            any = any.add(contains(label.sql(&self.model.table), term));
+        // The row's own label, unless it is one column searched above: it spans columns ("Jan
+        // Novak" is in neither alone), or other tables (a licence found by its holder's name).
+        if let Some(label) = self.model.label.as_ref().filter(|l| !l.bare) {
+            any = any.add(contains(label.text(&self.model.table), term));
         }
         // Each relation by its labels, as its cells show them to any reader of this table.
         let here = Alias::new(&self.model.table);
@@ -1189,7 +1226,7 @@ where
                 Query::select()
                     .column((t.clone(), Alias::new(key)))
                     .from(t.clone())
-                    .and_where(contains(label.sql(&rel.target), term))
+                    .and_where(contains(label.text(&rel.target), term))
                     .to_owned()
             };
             let keys = match self.model.nm.get(&rel.name).filter(|_| rel.is_nm) {
@@ -1290,10 +1327,21 @@ where
         Ok(cond)
     }
 
-    /// Turn raw model rows into listing items, finished (relations resolved) unless `terse`.
-    async fn rows_to_items(&self, rows: &[E::Model], terse: bool, cut: bool) -> Result<Vec<RowItem>> {
+    /// `sel` reading the label beside each row, when the model has one: the one place the label's
+    /// SQL becomes part of a read, for every read that labels rows (a listing, and the rows behind
+    /// another entity's links).
+    fn select(&self, sel: Select<E>) -> Selector<SelectModel<Labelled<E::Model>>> {
+        let sel = match &self.model.label {
+            Some(label) => sel.column_as(label.text(&self.model.table), LABEL_AS),
+            None => sel,
+        };
+        sel.into_model()
+    }
+
+    /// Turn labelled model rows into listing items, finished (relations resolved) unless `terse`.
+    async fn rows_to_items(&self, rows: &[Labelled<E::Model>], terse: bool, cut: bool) -> Result<Vec<RowItem>> {
         let pk_col = &self.model.pk;
-        let raws: Vec<Value> = rows.iter().map(|m| serde_json::to_value(m).unwrap()).collect();
+        let raws: Vec<Value> = rows.iter().map(Labelled::raw).collect();
         let mut finished = if terse { Vec::new() } else { self.finish_many(&raws, cut).await? }.into_iter();
         Ok(raws
             .iter()
@@ -1343,10 +1391,8 @@ where
 
         if r.is_nm {
             let mut by_key: HashMap<String, Vec<Value>> = HashMap::new();
-            if let (Some(nm), false) = (self.model.nm.get(&r.name), keys.is_empty()) {
-                for (k, rows) in nm.resolver.read_many(&self.db, &keys).await? {
-                    by_key.insert(k, rows.iter().map(|tr| link(target.as_deref(), tr)).collect());
-                }
+            if let (Some(nm), Some(t), false) = (self.model.nm.get(&r.name), target.as_deref(), keys.is_empty()) {
+                by_key = self.nm_links(nm, t, &keys).await?;
             }
             return Ok(raws
                 .iter()
@@ -1409,6 +1455,48 @@ where
             .collect())
     }
 
+    /// The links of an N:M relation from each of `keys` (this entity's keys, by their text), in the
+    /// target's key order: the junction's pairs, then the targets through the target's own
+    /// [`list_in`](SeaRow::list_in), so they are labelled as everywhere else. Two queries per
+    /// [`IN_CHUNK`] keys, however many rows.
+    async fn nm_links(&self, nm: &Nm, target: &dyn SeaRow, keys: &[Value]) -> Result<HashMap<String, Vec<Value>>> {
+        use sea_orm::sea_query::ExprTrait; // Expr's comparisons; scoped so it can't shadow serde_json's is_null
+        use sea_orm::FromQueryResult;
+        let pk = pk_column::<E>().ok_or_else(|| Error::Backend("no primary-key column".into()))?;
+        let (src, dst) = (Alias::new(&nm.source_col), Alias::new(&nm.target_col));
+        // Target key (text) → the source keys (text) linked to it.
+        let mut sources: HashMap<String, Vec<String>> = HashMap::new();
+        let mut targets: Vec<Value> = Vec::new();
+        for chunk in keys.chunks(IN_CHUNK) {
+            let vals: Vec<DbValue> = chunk.iter().map(|v| json_to_db(pk.def().get_column_type(), v)).collect();
+            let pairs = Query::select()
+                .columns([src.clone(), dst.clone()])
+                .from(Alias::new(&nm.junction))
+                .and_where(Expr::col(src.clone()).is_in(vals))
+                .to_owned();
+            let stmt = self.db.get_database_backend().build(&pairs);
+            for pair in Value::find_by_statement(stmt).all(&self.db).await? {
+                let to = pair.get(&nm.target_col).cloned().unwrap_or(Value::Null);
+                let linked = sources.entry(text(Some(&to))).or_default();
+                if linked.is_empty() {
+                    targets.push(to);
+                }
+                linked.push(text(pair.get(&nm.source_col)));
+            }
+        }
+        let mut by_key: HashMap<String, Vec<Value>> = HashMap::new();
+        if targets.is_empty() {
+            return Ok(by_key);
+        }
+        let tpk = target.pk_col();
+        for row in target.list_in(&tpk, &targets).await? {
+            for k in sources.get(&text(row.get(&tpk))).into_iter().flatten() {
+                by_key.entry(k.clone()).or_default().push(link(Some(target), &row));
+            }
+        }
+        Ok(by_key)
+    }
+
     /// Replace a just-written row's N:M link sets on `db`: for each relation, its junction rows
     /// from the row deleted, then one inserted per id.
     async fn write_links<C: ConnectionTrait>(&self, db: &C, full: &Value, links: &[(String, Vec<Value>)]) -> Result<()> {
@@ -1464,9 +1552,18 @@ where
             if let Some(pk) = pk_column::<E>() {
                 sel = sel.order_by(pk, Order::Asc);
             }
-            out.extend(sel.all(&self.db).await?.iter().map(|m| serde_json::to_value(m).unwrap()));
+            out.extend(self.select(sel).all(&self.db).await?.iter().map(Labelled::raw));
         }
         Ok(out)
+    }
+    async fn check_label(&self) -> Result<()> {
+        let Some(label) = &self.model.label else { return Ok(()) };
+        let table = &self.model.table;
+        let probe = Query::select().expr(label.text(table)).from(Alias::new(table)).limit(0).to_owned();
+        match self.db.query_all(&probe).await {
+            Ok(_) => Ok(()),
+            Err(e) => Err(Error::Backend(format!("{}: its label does not run: {e}", self.model.slug))),
+        }
     }
 }
 
@@ -1589,10 +1686,12 @@ where
             let (rel, label) = self.sortable_relation(name)?;
             // Order by the label the cell actually shows, not the FK id behind it. A to-one join
             // cannot multiply rows (the FK points at a unique key), so `total` and the page
-            // boundaries are unaffected.
+            // boundaries are unaffected. Joined under an alias of the relation's own, so a table
+            // pointing at itself, or at one table twice, still names each side once.
             let target = Alias::new(rel.target.clone());
+            let alias = format!("rl_sort_{}", rel.name);
             sel = sel
-                .join(
+                .join_as(
                     JoinType::LeftJoin,
                     RelationDef {
                         rel_type: RelationType::HasOne,
@@ -1608,15 +1707,14 @@ where
                         fk_name: None,
                         condition_type: ConditionType::All,
                     },
-                )
-;
-            for col in &label.cols {
-                sel = sel.order_by_with_nulls(
-                    Expr::col((target.clone(), Alias::new(col))),
-                    ord.clone(),
-                    NullOrdering::Last,
+                    Alias::new(&alias),
                 );
-            }
+            // A row with no target last, either way: a label joined from columns is `' '` there,
+            // not NULL, so `NULLS LAST` alone wouldn't put it there.
+            use sea_orm::sea_query::ExprTrait;
+            sel = sel
+                .order_by(Expr::col((Alias::new(&alias), Alias::new(&rel.to_col))).is_null(), Order::Asc)
+                .order_by_with_nulls(label.on(&alias), ord, NullOrdering::Last);
         }
         // Always break ties on the primary key. Without it an `ORDER BY` on a non-unique column — the
         // ttl of ten thousand records that nearly all share one value — leaves the row order inside a
@@ -1626,6 +1724,7 @@ where
         if let Some(pk) = pk_column::<E>() {
             sel = sel.order_by(pk, Order::Asc);
         }
+        let sel = self.select(sel);
         if q.all {
             let rows = sel.all(&self.db).await?;
             let total = rows.len() as u64;

@@ -3,7 +3,7 @@
 //! One page per entity (`/{slug}`), the **standalone `Form`** on the app's own pages
 //! (`/post/new`, `/post/{id}/edit`), a row's own page behind View (`/post/{id}`), a table *about one value* at `/author/{id}/posts`,
 //! a table pinned to a *set* of values at `/queue`, date-range filters on `/event`, money columns
-//! (`NUMERIC`, exact) on `/product`, CSV export,
+//! (`NUMERIC`, exact) on `/product`, CSV export, posts labelled by their author's name (`label_sql`) on `/tag`,
 //! and a create/edit `<dialog>` that opens from the URL. No JavaScript framework, no JSON API: the
 //! scripts are `crud::JS` (dialogs, the relation picker) and `time::JS` — a post's `author` and `tag` have more rows
 //! than `picker_threshold` (50), so the form shows the selection and edits it in a dialog served by
@@ -94,9 +94,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     author_mm.relation("publisher").label = Some("Publishing houses".into());
     publisher_mm.relation("author").label = Some("Authors".into());
 
-    // Label authors "Name, Country". Declared as columns, so a post's `author` column sorts by them
-    // (?sort=author) and the search box finds posts by them ("Czech").
-    author_mm.label_columns([author::Column::Name.as_str(), author::Column::Country.as_str()], ", ");
+    // Label authors "Name, Country". Declared in SQL, so a post's `author` column sorts by it
+    // (?sort=author) and the search box finds posts by it ("Czech"). `{self}` is the author's table.
+    author_mm.label_sql("{self}.name || ', ' || {self}.country");
+
+    // Label posts "Title — Author": the author is another table, so the label is SQL the database
+    // computes beside each post (`{self}` is the post's table). A tag's posts read "Engines — Ada";
+    // a tag's `post` field offers them by it, and the tag table sorts and searches by it (a tag found
+    // by its posts' author). It costs no query: it is read in the same `SELECT` as the posts.
+    post_mm.label_sql(
+        "{self}.title || coalesce(' — ' || (SELECT a.name FROM author a WHERE a.id = {self}.author_id), '')",
+    );
 
     // Per-field presentation config (labels / help text / create defaults).
     post_mm.field(post::Column::Title.as_str()).label = Some("Title".into());
@@ -247,6 +255,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     crud.register(tag_mm, Open);
     crud.register(event_mm, Open);
     crud.register(product_mm, Open);
+    // A database checks the SQL of a label only when it runs it: run each once now, so a broken one
+    // stops the startup with the model's name instead of failing the first page that shows it.
+    crud.check().await?;
     let mut engine = crud.into_engine();
     // Where the relation picker is served (the `/_rl/pick` route below). Without it a relation past
     // `picker_threshold` stays a `<select>` of every row.

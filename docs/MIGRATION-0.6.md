@@ -66,3 +66,54 @@ write](CRUD.md#when-the-database-refuses-a-write)).
   ```rust
   work_order.constraint_message("work_order_customer_address", "The address must be one of the airline's own.");
   ```
+
+## 3. `label_columns` is gone: write the label as `label_sql`
+
+`MetaModel::label_columns(cols, sep)` is removed. A label of several columns is now an SQL
+expression ([`label_sql`](CRUD.md#row-labels)), the same one that labels a row from other tables.
+`label_column(col)` for one column stays, unchanged, and so does a `row_label` closure.
+
+**The upgrade** is one line per model, joining the columns with `||` and `{self}` for the table:
+
+```rust
+// 0.5
+person.label_columns(["first_name", "last_name"], " ");
+aircraft.label_columns(["manufacturer", "type"], ": ");
+// 0.6
+person.label_sql("{self}.first_name || ' ' || {self}.last_name");
+aircraft.label_sql("{self}.manufacturer || ': ' || {self}.type");
+```
+
+- **A nullable column** makes the whole label NULL (blank) when it is NULL, since `NULL || 'x'` is
+  NULL. `label_columns` showed the rest. Wrap it: `coalesce({self}.suffix, '')`, or leave out its
+  separator with it: `{self}.street || coalesce(', ' || {self}.city, '')`.
+- **A non-text column** joins as the database prints it: a number or a date as `label_columns`
+  showed it, on SQLite and PostgreSQL alike. A boolean is `true` on PostgreSQL and `1` on SQLite,
+  so spell it out: `CASE WHEN {self}.active THEN '' ELSE ' (inactive)' END`.
+- **A column named by a reserved word** is quoted: `{self}."order"` (SQLite refuses `{self}.order`).
+  Quoting any column is always safe.
+- **The sort order** of a relation pointing here follows the label's text, where it followed the
+  first column, then the second. For names the order is the same, unless the database's collation
+  ignores spaces (PostgreSQL with most non-`C` locales), where `Jan Novak` and `Jana Adams` can
+  swap. A row with no target is still last.
+- **A misspelt column** was a panic at registration. In SQL it is found by `crud.check().await?`
+  (§4) or, without it, by the first page that shows the label.
+
+## 4. New: labels from other tables, and `Crud::check`
+
+Nothing to change for this one, but it is what 0.6 offers where an app worked around labels before:
+
+- **A label that needs another table**, for example a licence named by its holder, used to be a
+  `row_label` closure, which couldn't be sorted or searched, or a column the app kept in sync. It is
+  now `label_sql`, and the closure or the synced column can go:
+
+  ```rust
+  license.label_sql(
+      "{self}.number || coalesce(' (' || (SELECT p.first_name || ' ' || p.last_name \
+                                          FROM person p WHERE p.id = {self}.person_id) || ')', '')",
+  );
+  ```
+
+- **Call `crud.check().await?`** after registering and before `into_engine()`. It runs every label
+  once, so a broken `label_sql` (a renamed column) stops the startup with the model's name. Without
+  it, the first page reading that label fails with a backend error.
