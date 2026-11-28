@@ -57,8 +57,8 @@ add labels/help/defaults, attach validators, or declare N:M.
 | `.relate(&other)` | mut | Declare a relation to another model — **required for N:M**. Chainable. |
 | `slug: String` | field | URL segment; default `slugify(table_name)`. Override before register. |
 | `row_label: Box<dyn Fn(&Value) -> String + ...>` | field | Row's display label; default fallback chain ([row labels](#row-labels)). |
-| `.label_sql(sql)` | mut | Label rows by an SQL expression the database computes, which can read other tables — and let *other* entities sort and search by a relation pointing here ([row labels](#row-labels)). |
-| `.label_columns(cols, sep)` / `.label_column(col)` | mut | The same for a label made of this row's columns, joined by `sep`, with no SQL to write. |
+| `.label_column(col)` | mut | Label rows by one column — and let *other* entities sort and search by a relation pointing here ([row labels](#row-labels)). |
+| `.label_sql(sql)` | mut | The same for an SQL expression the database computes: several columns, or other tables. |
 | `validate_row: Option<...>` | field | Cross-field validator (see [validation](#validation--transforms)). |
 | `.view_path(t)` / `.picker_create(b)` / `.picker_create_fields([…])` / `.row_class(f)` | mut | The [entity as a whole](#entity-wide-settings): its rows' own page, "+ New", a row's CSS class. |
 | `.constraint_message(name, words)` | mut | What a form says when the database refuses a write through constraint `name` ([below](#when-the-database-refuses-a-write)). |
@@ -87,21 +87,21 @@ A row's **label** is how another table shows and picks it: in a relation's cell 
 `<select>`'s options, the picker's list, a chip, a filter's dropdown, an exported relation. The
 default is the first present of `name | title | username | bio | label`, else `#<pk>`.
 
-Declare it **in SQL** when it can be sorted and searched by too: another entity then sorts by a
-relation pointing here (`?sort=author` orders by the author's label, not `author_id`) and
-[searches](#search) by it. Made of this row's columns, no SQL is written:
+Declare it so the database knows it, and it can be sorted and searched by too: another entity then
+sorts by a relation pointing here (`?sort=author` orders by the author's label, not `author_id`) and
+[searches](#search) by it. **One column** is `label_column`; it sorts as the column's type (numbers
+as numbers), and an unknown column panics at startup, like `field`:
 
 ```rust
-person.label_columns(["first_name", "last_name"], " ");                   // "Jan Novak"
-aircraft.label_columns(["manufacturer", "type"], ": ");                   // "Boeing: 737"
-author.label_column("name");                                              // one column
+author.label_column("name");
 ```
 
-**`label_sql`** is the rest: a label from **other tables**, which is what tells two rows apart when
-their own columns don't. A licence is `CZ.66.1234 (Jan Novak)`, a work log item
-`ACE-WO-202611-0001: Replace left main wheel`:
+**Anything else is `label_sql`**, an SQL expression: several columns, or **other tables**, which is
+what tells two rows apart when their own columns don't. A licence is `CZ.66.1234 (Jan Novak)`, a
+work log item `ACE-WO-202611-0001: Replace left main wheel`:
 
 ```rust
+person.label_sql("{self}.first_name || ' ' || {self}.last_name");          // "Jan Novak"
 license.label_sql(
     "{self}.number || coalesce(' (' || (SELECT p.first_name || ' ' || p.last_name \
                                         FROM person p WHERE p.id = {self}.person_id) || ')', '')",
@@ -125,10 +125,8 @@ work_log.label_sql(
   people still sees the holder's name, as with any relation's label. Write the label as what every
   reader of the entity may see.
 
-`label_columns` is the same thing written for you: one column is that column (it sorts as its type,
-numbers as numbers), several are their text joined (`COALESCE(CAST(c AS TEXT), '') || sep || …`),
-shown and sorted as that text. Either one replaces `row_label`. Assigning `row_label` afterwards
-changes the text shown, not what sorts and searches.
+Either one replaces `row_label` with the text the database computes. Assigning `row_label`
+afterwards changes the text shown, not what sorts and searches.
 
 **A label in code** is a `row_label` closure. One that reads one column is recognised, by probing it
 once at registration, and sorts and searches as `label_column` would. Anything else labels rows
@@ -138,8 +136,6 @@ only: relations pointing at it report `sortable: false` and are not searched by 
 author.row_label = Box::new(|r| r["name"].as_str().unwrap_or_default().into()); // probed: one column
 author.row_label = Box::new(|r| format!("{} <{}>", r["name"], r["email"]));     // code: label only
 ```
-
-An unknown column in `label_columns` panics, like `field`.
 
 <a id="entity-wide-settings"></a>
 

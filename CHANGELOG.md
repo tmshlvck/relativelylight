@@ -40,15 +40,14 @@ is easy to miss in a diff.
   `Conflict` (`409`) where it was a `500`. `Engine` itself still returns `Error::Conflict`.
   **Upgrade:** `Error::Conflict(msg)` becomes `Error::Conflict(c)` with `c.db_message`
   ([MIGRATION-0.6.md §2](docs/MIGRATION-0.6.md#2-a-database-refusal-is-a-conflict-and-a-form-shows-it)).
-- **A label of several columns (`label_columns`) is one SQL expression** ([CRUD.md → Row
-  labels](docs/CRUD.md#row-labels)): its columns' text joined by the separator, as `label_sql`
-  would write it. A relation sorted by it orders by the joined text, not by each column in turn
-  (the same order for names, unless a collation ignores the spaces). The text shown is the
-  database's for each column (`CAST(col AS TEXT)`), the same as before for text, integers and dates;
-  a boolean or float column can read differently (SQLite gives `1`, not `true`). A one-column label
-  is unchanged. **Upgrade:** a label of several non-text columns that should read as before becomes
-  a `label_sql` that formats them
-  ([MIGRATION-0.6.md §3](docs/MIGRATION-0.6.md#3-a-label-of-several-columns-is-their-joined-text)).
+- **`MetaModel::label_columns` is removed**: a label of several columns is written as
+  `label_sql` ([CRUD.md → Row labels](docs/CRUD.md#row-labels)), the same expression that labels a
+  row from other tables, so there is one way to declare a label beyond one column.
+  `label_column(col)` stays. A relation sorted by such a label orders by its text, not by each
+  column in turn (the same order for names, unless a collation ignores the spaces). **Upgrade:**
+  `label_columns(["first_name", "last_name"], " ")` becomes
+  `label_sql("{self}.first_name || ' ' || {self}.last_name")`; `coalesce` a nullable column
+  ([MIGRATION-0.6.md §3](docs/MIGRATION-0.6.md#3-label_columns-is-gone-write-the-label-as-label_sql)).
 
 ### Added
 

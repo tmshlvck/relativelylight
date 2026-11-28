@@ -67,29 +67,37 @@ write](CRUD.md#when-the-database-refuses-a-write)).
   work_order.constraint_message("work_order_customer_address", "The address must be one of the airline's own.");
   ```
 
-## 3. A label of several columns is their joined text
+## 3. `label_columns` is gone: write the label as `label_sql`
 
-`label_columns(cols, sep)` with more than one column is now one SQL expression: each column's text,
-`COALESCE(CAST(col AS TEXT), '')`, joined by `sep`. That is what [`label_sql`](CRUD.md#row-labels)
-would write for it. A one-column `label_column` is unchanged, and so is a `row_label` closure.
+`MetaModel::label_columns(cols, sep)` is removed. A label of several columns is now an SQL
+expression ([`label_sql`](CRUD.md#row-labels)), the same one that labels a row from other tables.
+`label_column(col)` for one column stays, unchanged, and so does a `row_label` closure.
 
-**What can change:**
-
-- **The order of a relation sorted by it** (`?sort=author`). It follows the joined text, where it
-  followed the first column, then the second. For names (`["first_name", "last_name"], " "`) the
-  order is the same, unless the database's collation ignores spaces (PostgreSQL with most non-`C`
-  locales), where `Jan Novak` and `Jana Adams` can swap. A row with no target is still last.
-- **The text shown for a non-text column.** It is the database's text for the column, not the
-  crate's. They agree for text, integers and dates. A boolean, float or UUID column in a label can
-  read differently: SQLite casts `true` as `1`.
-
-Nothing changes in the code. If a label of several non-text columns should read differently,
-write it as `label_sql` and format each column there:
+**The upgrade** is one line per model, joining the columns with `||` and `{self}` for the table:
 
 ```rust
-// 0.5: label_columns(["code", "active"], " ")  →  "A12 true"
-item.label_sql("{self}.code || CASE WHEN {self}.active THEN '' ELSE ' (inactive)' END");
+// 0.5
+person.label_columns(["first_name", "last_name"], " ");
+aircraft.label_columns(["manufacturer", "type"], ": ");
+// 0.6
+person.label_sql("{self}.first_name || ' ' || {self}.last_name");
+aircraft.label_sql("{self}.manufacturer || ': ' || {self}.type");
 ```
+
+- **A nullable column** makes the whole label NULL (blank) when it is NULL, since `NULL || 'x'` is
+  NULL. `label_columns` showed the rest. Wrap it: `coalesce({self}.suffix, '')`, or leave out its
+  separator with it: `{self}.street || coalesce(', ' || {self}.city, '')`.
+- **A non-text column** joins as the database prints it: a number or a date as `label_columns`
+  showed it, on SQLite and PostgreSQL alike. A boolean is `true` on PostgreSQL and `1` on SQLite,
+  so spell it out: `CASE WHEN {self}.active THEN '' ELSE ' (inactive)' END`.
+- **A column named by a reserved word** is quoted: `{self}."order"` (SQLite refuses `{self}.order`).
+  Quoting any column is always safe.
+- **The sort order** of a relation pointing here follows the label's text, where it followed the
+  first column, then the second. For names the order is the same, unless the database's collation
+  ignores spaces (PostgreSQL with most non-`C` locales), where `Jan Novak` and `Jana Adams` can
+  swap. A row with no target is still last.
+- **A misspelt column** was a panic at registration. In SQL it is found by `crud.check().await?`
+  (§4) or, without it, by the first page that shows the label.
 
 ## 4. New: labels from other tables, and `Crud::check`
 

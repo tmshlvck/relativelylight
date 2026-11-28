@@ -94,9 +94,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     author_mm.relation("publisher").label = Some("Publishing houses".into());
     publisher_mm.relation("author").label = Some("Authors".into());
 
-    // Label authors "Name, Country". Declared as columns, so a post's `author` column sorts by them
-    // (?sort=author) and the search box finds posts by them ("Czech").
-    author_mm.label_columns([author::Column::Name.as_str(), author::Column::Country.as_str()], ", ");
+    // Label authors "Name, Country". Declared in SQL, so a post's `author` column sorts by it
+    // (?sort=author) and the search box finds posts by it ("Czech"). `{self}` is the author's table.
+    author_mm.label_sql("{self}.name || ', ' || {self}.country");
 
     // Label posts "Title — Author": the author is another table, so the label is SQL the database
     // computes beside each post (`{self}` is the post's table). A tag's posts read "Engines — Ada";

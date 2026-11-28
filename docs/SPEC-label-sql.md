@@ -34,7 +34,7 @@ license.label_sql(
   app's, so it must run on the app's backend (`||` and `coalesce` are fine on both).
 - **Setting it replaces `row_label`** with a closure that reads the computed text. Assigning
   `row_label` afterwards changes the text shown, not what sorts and searches. That is the same
-  contract `label_columns` already has.
+  contract `label_column` has.
 
 ## Where the label is used
 
@@ -74,35 +74,36 @@ runs for the rows returned, and for every row a search scans.
 through the target's own `list_in`. That is one query more per N:M relation per page, still no N+1,
 and the custom `NmResolver` machinery goes away.
 
-## `label_columns` becomes the same thing
+## One way beyond one column: `label_columns` is removed
 
-`label_columns(cols, sep)` stays, as the shorthand that needs no SQL. It now builds the same single
-expression:
+`label_sql` is a superset of `label_columns(cols, sep)`: `["first_name", "last_name"], " "` is
+`"{self}.first_name || ' ' || {self}.last_name"`. Keeping both would be two ways to declare a
+label of several columns, each with its own sort and its own text, against DESIGN.md principle 9.
+So `label_columns` goes (a breaking change for 0.6, with a migration step), and what is left is:
 
-- **One column** (`label_column("number")`, or a `row_label` the probe finds reads one column):
-  `{self}."number"`. That is unchanged: it sorts by the typed column (numbers as numbers).
-- **Several columns**: `COALESCE(CAST({self}."first_name" AS TEXT), '') || ' ' || COALESCE(...)`,
-  the expression the search used already.
+- **`label_column(col)`**, one column: `{self}."col"`. It is the cheap case worth a method of its
+  own, since it panics at startup on a misspelt column, and sorts by the typed column (numbers as
+  numbers). A `row_label` the probe finds reads one column gives the same label.
+- **`label_sql(sql)`**, everything else.
 
-That turns the label into one expression everywhere, which removes:
+The label is then one expression everywhere, which removes:
 
-- `Label { cols, sep }` and its Rust join (`Label::of`), in favour of `Label { sql, bare }`;
+- `Label { cols, sep }`, its Rust join (`Label::of`) and its SQL builder, in favour of
+  `Label { sql, bare }`;
 - the per-column sort loop;
-- the special case that searched a multi-column label (any label that isn't a bare column is searched
-  now, `label_sql` included).
+- the special case that searched a multi-column label (any label that isn't a bare column is
+  searched now).
 
-**Behaviour changes** for a multi-column `label_columns` (to the changelog and migration guide):
+**Behaviour changes** for an app that used `label_columns` (to the changelog and migration guide):
 
-- **Sorting** a relation by it orders by the joined text, not by the columns one at a time. For
+- **Sorting** a relation by the label orders by its text, not by the columns one at a time. For
   `first_name, last_name` the order is the same unless a collation that ignores spaces makes a
   difference.
-- **The shown text** is the database's text for each column (`CAST(col AS TEXT)`) rather than the
-  crate's. They are the same for text, integers and dates. A boolean or float column can read
-  differently (SQLite gives `1`, not `true`).
-- **Rows with no target** still sort last, now ordered on the join explicitly (the joined text of a
-  missing row would otherwise be `' '`, not NULL).
-
-Whether to drop `label_columns` in favour of `label_sql` is left open (`TODO.md`).
+- **A nullable column** makes the whole `||` NULL; the app writes `coalesce` where `label_columns`
+  showed the rest.
+- **Rows with no target** still sort last, ordered on the join explicitly (a joined label of a
+  missing row need not be NULL).
+- **A misspelt column** is found by `Crud::check`, not by a panic at registration.
 
 ## Checked at startup: `Crud::check`
 
@@ -147,17 +148,15 @@ In `crud/label_sql_tests.rs`, over in-memory SQLite:
 - the reader's side (cells, sorts, searches, N:M, the self-join, `Crud::check`) on PostgreSQL as
   well, when `RL_TEST_POSTGRES_URL` is set, in a database of its own.
 
-The existing label tests (`search_tests.rs`, `list_tests.rs`) keep passing, the multi-column sort
-test renamed to "by its joined label".
+The existing label tests (`search_tests.rs`, `list_tests.rs`) keep passing, the multi-column labels
+in `search_tests.rs` written as `label_sql`.
 
 ## Docs
 
-- `CRUD.md`: `label_sql` beside `label_columns` (table of settings, the labels section), the gates
-  note, `Crud::check`.
+- `CRUD.md`: `label_column` and `label_sql` (table of settings, the labels section), the gates note,
+  `Crud::check`.
 - `README.md`: one line in the CRUD feature list.
-- `CHANGELOG.md` (`## Unreleased`): the feature, `Crud::check`, and the two `label_columns`
-  behaviour changes.
-- `MIGRATION-0.6.md`: the `label_columns` behaviour changes, and "call `crud.check().await?`".
-- `examples/crud`: a post labelled `Title — Author` (`label_sql`), seen on a tag's posts, and
+- `CHANGELOG.md` (`## Unreleased`): the feature, `Crud::check`, and `label_columns` removed.
+- `MIGRATION-0.6.md`: `label_columns` to `label_sql`, and "call `crud.check().await?`".
+- `examples/crud`: authors labelled `Name, Country` and posts `Title — Author` (`label_sql`), seen on a tag's posts, and
   `crud.check()`.
-- `TODO.md`: whether to remove `label_columns`.

@@ -245,7 +245,7 @@ fn decimal_fits(ct: &ColumnType, v: Value) -> std::result::Result<Value, String>
 /// A row's label as one SQL expression over its table, written with `{self}` for that table: what the
 /// database computes beside the row to show it ([`LABEL_AS`]), and what a relation pointing here
 /// sorts and searches by. Made by [`label_sql`](MetaModel::label_sql), by
-/// [`label_columns`](MetaModel::label_columns), or found at registration when `row_label` reads one
+/// [`label_column`](MetaModel::label_column), or found at registration when `row_label` reads one
 /// column.
 #[derive(Clone)]
 struct Label {
@@ -265,18 +265,6 @@ const LABEL_AS: &str = "\u{1}rl_label";
 impl Label {
     fn column(col: &str) -> Self {
         Self { sql: format!("{SELF}.{}", quote_ident(col)), bare: true }
-    }
-
-    /// `cols` joined by `sep`: one column bare, several as text, `COALESCE(CAST(c AS TEXT), '')`
-    /// joined by the separator as an SQL literal.
-    fn columns(cols: &[String], sep: &str) -> Self {
-        if let [col] = cols {
-            return Self::column(col);
-        }
-        let sep = format!(" || '{}' || ", sep.replace('\'', "''"));
-        let parts: Vec<String> =
-            cols.iter().map(|c| format!("COALESCE(CAST({SELF}.{} AS TEXT), '')", quote_ident(c))).collect();
-        Self { sql: parts.join(&sep), bare: false }
     }
 
     /// The expression on `table` (a table's name or a join's alias), as written.
@@ -510,7 +498,7 @@ pub struct MetaModel<E: EntityTrait> {
     pub row_label: RowLabel,
     pub validate_row: Option<RowValidator>,
     /// The label as SQL — what lets a relation pointing here sort and search by it. Set by
-    /// [`label_sql`](MetaModel::label_sql) or [`label_columns`](MetaModel::label_columns), or found
+    /// [`label_sql`](MetaModel::label_sql) or [`label_column`](MetaModel::label_column), or found
     /// at registration when `row_label` reads one column. `None`: none of these.
     label: Option<Label>,
     table: String,
@@ -637,31 +625,10 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
         })
     }
 
-    /// Label rows by `cols`, joined by `sep` as shown (`["first_name", "last_name"], " "` → "Jan
-    /// Novak"), and let relations pointing here sort and search by it. Shorthand for the
-    /// [`label_sql`](MetaModel::label_sql) those columns make: one column sorts as its type, several
-    /// by the joined text. Setting `row_label` to read one column does the same for that column.
-    /// Panics if a column isn't this entity's, as [`field`](MetaModel::field).
-    pub fn label_columns<I, S>(&mut self, cols: I, sep: &str) -> &mut Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        let cols: Vec<String> = cols.into_iter().map(Into::into).collect();
-        for col in &cols {
-            if !self.fields.iter().any(|f| &f.name == col) {
-                panic!("relativelylight: no field '{col}' on '{}' to label rows by", self.slug);
-            }
-        }
-        if sep.contains(SELF) {
-            panic!("relativelylight: a label separator can't contain {SELF} ('{}')", self.slug);
-        }
-        self.set_label(Label::columns(&cols, sep))
-    }
-
-    /// Label rows by an SQL expression the database computes beside each row — what a row needs when
-    /// its own columns don't say which one it is: a licence `CZ.66.1234 (Jan Novak)`, named by its
-    /// holder in another table. `{self}` stands for this table (quoted; the alias of the join when a
+    /// Label rows by an SQL expression the database computes beside each row: several columns
+    /// (`"{self}.first_name || ' ' || {self}.last_name"`), or what a row needs when its own columns
+    /// don't say which one it is — a licence `CZ.66.1234 (Jan Novak)`, named by its holder in another
+    /// table. `{self}` stands for this table (quoted; the alias of the join when a
     /// relation sorts by it), and the expression's own subqueries use aliases of their own:
     ///
     /// ```ignore
@@ -679,6 +646,17 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
     /// ([CRUD.md → Row labels](https://github.com/tmshlvck/relativelylight/blob/main/docs/CRUD.md#row-labels)).
     pub fn label_sql(&mut self, sql: impl Into<String>) -> &mut Self {
         self.set_label(Label { sql: sql.into(), bare: false })
+    }
+
+    /// Label rows by one of their columns, and let relations pointing here sort (as the column's
+    /// type: numbers as numbers) and search by it. A label of several columns, or of other tables, is
+    /// [`label_sql`](MetaModel::label_sql). Setting `row_label` to read one column does the same for
+    /// that column. Panics if the column isn't this entity's, as [`field`](MetaModel::field).
+    pub fn label_column(&mut self, col: &str) -> &mut Self {
+        if !self.fields.iter().any(|f| f.name == col) {
+            panic!("{}: no column '{col}' to label rows by. It has: {}", self.table, self.field_names());
+        }
+        self.set_label(Label::column(col))
     }
 
     /// Make `label` the row's label, shown as the database computes it.
@@ -792,11 +770,6 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
     {
         self.meta.row_class = Some(RowClass::new(class));
         self
-    }
-
-    /// [`label_columns`](MetaModel::label_columns) with one column.
-    pub fn label_column(&mut self, col: &str) -> &mut Self {
-        self.label_columns([col], "")
     }
 
     /// Settle the label at registration, once `row_label` is final.
@@ -1128,7 +1101,7 @@ where
         let label = self.registry.by_table(&rel.target).and_then(|t| t.label()).ok_or_else(|| {
             Error::BadRequest(format!(
                 "cannot sort by '{name}': the database doesn't know the label of '{}' \
-                 (declare it with MetaModel::label_columns or MetaModel::label_sql)",
+                 (declare it with MetaModel::label_column or MetaModel::label_sql)",
                 rel.target
             ))
         })?;
