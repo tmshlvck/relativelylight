@@ -18,6 +18,9 @@ pub struct Model {
     /// admin introspects them from the column type.
     pub status: Option<Status>,
     pub author_id: i32,
+    /// The publishing house, one its author works with (`author_publisher`). Optional: a post is
+    /// created first, and its house chosen on the edit page among the author's.
+    pub publisher_id: Option<i32>,
 }
 
 /// A post's editorial state. **`db_type = "Enum"`** makes the column report `ColumnType::Enum` with these
@@ -59,6 +62,18 @@ pub enum Relation {
         to = "super::author::Column::Id"
     )]
     Author,
+    #[sea_orm(
+        belongs_to = "super::publisher::Entity",
+        from = "Column::PublisherId",
+        to = "super::publisher::Column::Id"
+    )]
+    Publisher,
+}
+
+impl Related<super::publisher::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Publisher.def()
+    }
 }
 
 impl Related<super::author::Entity> for Entity {

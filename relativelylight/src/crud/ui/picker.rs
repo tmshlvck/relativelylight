@@ -41,6 +41,10 @@ struct CreatedTmpl {
 /// can be browsed, and the rows are a `Table` render of the target: refused (`401`/`403`) when the
 /// caller may not list it, whatever they may do to the source.
 ///
+/// **A narrowed relation.** A field narrowed by [`Form::choices`](super::Form::choices) opens
+/// this page with its filters (`&filter[operator]=7`), which the target's
+/// table applies as it would on any page. Its "+ New" isn't offered.
+///
 /// **Creating the missing row.** With `Engine::picker_create(true)` a relation field also gets a
 /// "+ New" (below its `<select>`, or in this picker's dialog) that opens this page as the target's
 /// **create form** (`?pick=post.author&new=1`). It posts back

@@ -28,10 +28,43 @@ is easy to miss in a diff.
   wildcard arm, and code that read a decimal column's value as a number (`as_f64()` in a validator,
   a formatter or a codec) reads its text with `parse_decimal`
   ([MIGRATION-0.6.md §1](docs/MIGRATION-0.6.md#1-a-numeric-column-is-an-exact-decimal)).
+- **A database refusal is shown in the form** ([CRUD.md → When the database refuses a
+  write](docs/CRUD.md#when-the-database-refuses-a-write)). A write from a `Form`, a `Table`'s
+  dialog or the picker's create form that a unique, foreign-key or check constraint refuses (or a
+  trigger raising one of those) now comes back as `Outcome::Invalid`, `422`, with the operator's
+  input kept. It used to be `Err(Error::Conflict)`, a plain-text `409` page. The message goes under
+  the field the database names (PostgreSQL names a column; SQLite doesn't), else in the banner, in
+  the app's words (`MetaModel::constraint_message`) or a default; the database's own message is not
+  shown. `Error::Conflict` now carries a `Box<Conflict>` (kind, constraint, table, column, field, the
+  app's words, the database's message) instead of a `String`, and a `CHECK` violation is a
+  `Conflict` (`409`) where it was a `500`. `Engine` itself still returns `Error::Conflict`.
+  **Upgrade:** `Error::Conflict(msg)` becomes `Error::Conflict(c)` with `c.db_message`
+  ([MIGRATION-0.6.md §2](docs/MIGRATION-0.6.md#2-a-database-refusal-is-a-conflict-and-a-form-shows-it)).
 
 ### Added
 
-- `examples/crud` has a price list at `/product`, with `NUMERIC(10, 2)` prices and weights.
+- **`Form::choices`: a relation offers only the target rows matching a filter**, per request ([CRUD.md → Choices](docs/CRUD.md#choices)):
+  `.choices("customeraddress", [("operator", 7)])`. The filter is the target's `filter[…]`. The
+  `<select>` and the multi-select list only the matching rows, and the picker past
+  `picker_threshold` opens with the filter (`&filter[operator]=7`), so its list, search and pages
+  hold only those. A current value outside the filter stays chosen and marked, so an unchanged
+  save keeps it; a posted id outside it is refused under the field ("not one of the choices").
+  "+ New" is not offered on a narrowed field.
+- **A filter can name a to-many relation**: `filter[tag]=3` lists the posts tagged 3 (through the
+  N:M link table), `filter[post]=9` on authors the author of post 9, and `filter[tag]=` the rows
+  linked to none. This works in a table's URL, in `Table::filter`, in `ListQuery::eq` / `one_of`
+  and in `choices`. `fixed_filter` / `fixed_in` on a to-many is a render-time error: a pin is
+  written into each save.
+- `MetaModel::constraint_message(constraint, words)`, and `crud::Conflict` / `ConflictKind`.
+- The crate depends on `sqlx` with its PostgreSQL support (through SeaORM's `sqlx-dep`), to read
+  which constraint and column a refusal names; a SQLite-only app compiles 12 more small crates.
+- `examples/crud` has a price list at `/product`, with `NUMERIC(10, 2)` prices and weights. A
+  tag's name is unique, and adding one twice reopens the dialog with the refusal. Authors work
+  with publishing houses (N:M, `author_publisher`) and a post has one (`post.publisher_id`, in the
+  shared example model): `/post/new` creates a post without it and lands on its edit page, which
+  offers only the author's houses (`choices("publisher", [("author", …)])`). The table's dialogs
+  offer every house; the rule itself is the database's, a composite foreign key
+  `(author_id, publisher_id) → author_publisher`, which refuses a wrong pair from any surface.
 
 ## [0.5.0] — 2026-11-22
 

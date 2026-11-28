@@ -53,8 +53,11 @@ pub enum Error {
     ReadOnly,
     BadRequest(String),
     Validation(ValidationErrors),
-    /// A database constraint (unique / foreign-key) rejected the write → 409.
-    Conflict(String),
+    /// The database refused the write — a unique, foreign-key or check constraint, or a trigger
+    /// raising one of those → 409. What it said, and which field it is about when it said so, is the
+    /// [`Conflict`] (boxed: it is the large one, and every `Result` here carries this enum); a
+    /// `Form` or a `Table` shows it in the form instead.
+    Conflict(Box<Conflict>),
     /// The operation needs a logged-in user but the request is anonymous → 401.
     Unauthorized,
     /// Authenticated but not permitted → 403.
@@ -75,7 +78,7 @@ impl std::fmt::Display for Error {
             Error::ReadOnly => write!(f, "read-only"),
             Error::BadRequest(m) => write!(f, "bad request: {m}"),
             Error::Validation(_) => write!(f, "validation failed"),
-            Error::Conflict(m) => write!(f, "conflict: {m}"),
+            Error::Conflict(c) => write!(f, "conflict: {}", c.db_message),
             Error::Unauthorized => write!(f, "unauthorized"),
             Error::Forbidden => write!(f, "forbidden"),
             Error::Csrf => write!(f, "csrf token missing or invalid"),
@@ -106,6 +109,69 @@ impl Error {
 }
 
 impl std::error::Error for Error {}
+
+/// Which kind of constraint refused a write ([`Conflict::kind`]). **`#[non_exhaustive]`**: an
+/// exclusion constraint, say, may get its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ConflictKind {
+    /// A unique index or constraint (a primary key included): the value is taken.
+    Unique,
+    /// A foreign key: the row referred to doesn't exist — or, raised by a trigger, isn't one this
+    /// row may refer to.
+    ForeignKey,
+    /// A `CHECK` constraint.
+    Check,
+}
+
+/// A write the database refused: [`Error::Conflict`]'s payload.
+///
+/// The backend fills in what the database said. PostgreSQL names the constraint, and the column
+/// when there is one — a `RAISE … USING COLUMN = …` sets it, and a unique violation's key names
+/// it; SQLite says neither. `field` is that column as this entity publishes it (a field, or the
+/// to-one relation whose foreign key it is), and `message` the app's words for the constraint
+/// ([`MetaModel::constraint_message`](crate::crud::MetaModel::constraint_message)).
+///
+/// **`#[non_exhaustive]`**: an out-of-crate [`Accessor`] builds one with [`Conflict::new`],
+/// assigns the rest, and returns it as an [`Error`] with `.into()`.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct Conflict {
+    pub kind: ConflictKind,
+    /// The constraint's (or unique index's) name, when the database says.
+    pub constraint: Option<String>,
+    /// The table the database names, when it names one.
+    pub table: Option<String>,
+    /// The database column it is about, when the database says.
+    pub column: Option<String>,
+    /// That column as this entity publishes it: a field's or a relation's name.
+    pub field: Option<String>,
+    /// The app's words for this refusal, for the person who made it.
+    pub message: Option<String>,
+    /// The database's own message. For a log, not a page: it names tables and constraints.
+    pub db_message: String,
+}
+
+impl From<Conflict> for Error {
+    fn from(c: Conflict) -> Self {
+        Error::Conflict(Box::new(c))
+    }
+}
+
+impl Conflict {
+    /// A refusal of `kind`, with the database's own message and nothing else known.
+    pub fn new(kind: ConflictKind, db_message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            constraint: None,
+            table: None,
+            column: None,
+            field: None,
+            message: None,
+            db_message: db_message.into(),
+        }
+    }
+}
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -343,15 +409,18 @@ pub struct ListQuery {
     /// The period a `None` search names in the viewer's zone (`Tz::period`), matched against
     /// `.datetime()` columns; `None` leaves them out.
     pub search_period: Option<(i64, i64)>,
-    /// Exact-match filters `column == value`.
+    /// Exact-match filters `column == value`. A relation's name matches by the target's key: a
+    /// to-one's foreign key, or for a to-many (N:M, or the other side of a to-one) the rows linked
+    /// to that target row. An empty value is the rows with none.
     pub eq: Vec<(String, String)>,
     /// Range filters `(column, from, to)`: `column >= from` and `column <= to`, either bound left
     /// out when `None`. Bounds are storage text, read the way an `eq` value is — so a `.datetime()`
     /// column's bounds are Unix seconds (`Table::range_filter` turns the dates an operator picked
     /// into those).
     pub range: Vec<(String, Option<String>, Option<String>)>,
-    /// Set filters `column IN (values…)`. An **empty** set matches no rows — it is a set that
-    /// allows nothing, not a filter that was left out.
+    /// Set filters `column IN (values…)`, a relation's name as in [`eq`](ListQuery::eq). An
+    /// **empty** set matches no rows — it is a set that allows nothing, not a filter that was left
+    /// out.
     pub one_of: Vec<(String, Vec<String>)>,
     /// Restrict to these primary-key values (`pk IN (...)`) — e.g. "delete selected".
     pub pk_in: Vec<String>,

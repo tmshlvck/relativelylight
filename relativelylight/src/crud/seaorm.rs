@@ -4,7 +4,7 @@
 use crate::crud::{RowClass, RowCtx};
 use crate::crud::engine::{
     BatchApplied,
-    coerce, default_label, slugify, Accessor, Cardinality, Column, EntityMeta,
+    coerce, default_label, slugify, Accessor, Cardinality, Column, Conflict, ConflictKind, EntityMeta,
     Error, ListQuery, LogicalType, Page, Result, RowItem, ValidationErrors,
 };
 use async_trait::async_trait;
@@ -24,15 +24,66 @@ use std::marker::PhantomData;
 use std::sync::{Arc, RwLock, Weak};
 
 impl From<DbErr> for Error {
+    /// A constraint refusal is a [`Conflict`] (`409`), anything else a `500`. The accessor then
+    /// says which of its fields the refusal is about (`SeaAccessor::refine`).
     fn from(e: DbErr) -> Self {
-        // Classify DB constraint violations portably (SQLite / Postgres / …) via SeaORM's `sql_err`
-        // so the engine can return 409 instead of a generic 500.
-        match e.sql_err() {
-            Some(SqlErr::UniqueConstraintViolation(msg)) => Error::Conflict(msg),
-            Some(SqlErr::ForeignKeyConstraintViolation(msg)) => Error::Conflict(msg),
-            _ => Error::Backend(e.to_string()),
+        match refusal(&e) {
+            Some(c) => c.into(),
+            None => Error::Backend(e.to_string()),
         }
     }
+}
+
+/// The constraint refusal `e` is, if it is one. Through sqlx, on any database: its kind and, where
+/// the database names it, the constraint. On PostgreSQL also the table and the column: the one a
+/// `RAISE … USING COLUMN` set, else a unique violation's key when it is one column. A driver
+/// outside sqlx: SeaORM's own reading, which knows unique and foreign keys only.
+fn refusal(e: &DbErr) -> Option<Conflict> {
+    use sea_orm::sqlx::error::ErrorKind;
+    use sea_orm::RuntimeErr;
+    if let DbErr::Conn(RuntimeErr::SqlxError(x))
+    | DbErr::Exec(RuntimeErr::SqlxError(x))
+    | DbErr::Query(RuntimeErr::SqlxError(x)) = e
+    {
+        let sea_orm::sqlx::Error::Database(db) = &**x else { return None };
+        let kind = match db.kind() {
+            ErrorKind::UniqueViolation => ConflictKind::Unique,
+            ErrorKind::ForeignKeyViolation => ConflictKind::ForeignKey,
+            ErrorKind::CheckViolation => ConflictKind::Check,
+            _ => return None,
+        };
+        let mut c = Conflict::new(kind, db.message());
+        c.constraint = db.constraint().map(str::to_string);
+        if let Some(pg) = db.try_downcast_ref::<sea_orm::sqlx::postgres::PgDatabaseError>() {
+            c.table = pg.table().map(str::to_string);
+            c.column = match (pg.column(), kind) {
+                (Some(col), _) => Some(col.to_string()),
+                // PostgreSQL sets no column on a unique violation; its detail names the key.
+                (None, ConflictKind::Unique) => pg.detail().and_then(key_column),
+                (None, _) => None,
+            };
+        }
+        return Some(c);
+    }
+    match e.sql_err() {
+        Some(SqlErr::UniqueConstraintViolation(m)) => Some(Conflict::new(ConflictKind::Unique, m)),
+        Some(SqlErr::ForeignKeyConstraintViolation(m)) => {
+            Some(Conflict::new(ConflictKind::ForeignKey, m))
+        }
+        _ => None,
+    }
+}
+
+/// The column of a one-column key in a PostgreSQL unique violation's detail,
+/// `Key (email)=(ada@example.com) already exists.` Only the shape is read — the words around it are
+/// translated with `lc_messages` — and a key of several columns, or of an expression, is `None`:
+/// no one field is to blame.
+fn key_column(detail: &str) -> Option<String> {
+    let (_, rest) = detail.split_once('(')?;
+    let (cols, _) = rest.split_once(")=(")?;
+    let col = cols.trim().trim_matches('"');
+    let plain = !col.is_empty() && col.chars().all(|c| c.is_alphanumeric() || c == '_');
+    plain.then(|| col.to_string())
 }
 
 use super::meta::*;
@@ -360,6 +411,8 @@ trait SeaRow: Send + Sync {
     /// The columns `label_of` joins, when it is made of columns: what lets an entity pointing *here*
     /// sort and search by the label. `None`: neither.
     fn label(&self) -> Option<Label>;
+    /// A key of this entity, typed from text as its primary-key column binds it.
+    fn pk_value(&self, key: &str) -> DbValue;
     /// The rows whose `col` is one of `vals`, in primary-key order.
     async fn list_in(&self, col: &str, vals: &[Value]) -> Result<Vec<Value>>;
 }
@@ -434,6 +487,8 @@ pub struct MetaModel<E: EntityTrait> {
     pk: String,
     /// The entity-wide settings: `view_path`, `picker_create`, `picker_create_fields`, `row_class`.
     meta: EntityMeta,
+    /// `(constraint, message)`: the words for a refusal ([`constraint_message`](MetaModel::constraint_message)).
+    constraint_messages: Vec<(String, String)>,
     entity: E,
 }
 
@@ -507,6 +562,7 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
             nm: HashMap::new(),
             pk,
             meta: EntityMeta::default(),
+            constraint_messages: Vec::new(),
             entity,
         }
     }
@@ -565,6 +621,25 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
         let text = label.clone();
         self.row_label = Box::new(move |row: &Value| text.of(row));
         self.label = Some(label);
+        self
+    }
+
+    /// The words a form shows when the database refuses a write to this entity through the
+    /// constraint (or unique index) named `constraint` — a unique index, a foreign key, a `CHECK`, or
+    /// a trigger raising one of those with `CONSTRAINT = '…'`. The form re-renders as it does for a
+    /// validator's refusal, with the message under the field the database named, else in its banner
+    /// ([CRUD.md → When the database refuses a write](https://github.com/tmshlvck/relativelylight/blob/main/docs/CRUD.md#when-the-database-refuses-a-write)).
+    ///
+    /// Without one the form says "already used" for a unique violation and "refused by the
+    /// database" otherwise: the database's own message names tables and constraints, so it is not
+    /// shown. Only a database that names its constraints (PostgreSQL, not SQLite) finds these.
+    ///
+    /// ```ignore
+    /// work_order.constraint_message("work_order_customer_address", "The address must be one of the airline's own.");
+    /// ```
+    pub fn constraint_message(&mut self, constraint: &str, message: impl Into<String>) -> &mut Self {
+        self.constraint_messages.retain(|(c, _)| c != constraint);
+        self.constraint_messages.push((constraint.to_string(), message.into()));
         self
     }
 
@@ -1006,6 +1081,46 @@ where
             .and_then(|r| r.fk_column.clone())
     }
 
+    /// A relation filtered through a subquery, when `name` is one: a relation that doesn't own its
+    /// foreign key — an N:M (through its link table) or the other side of a to-one (`author.post`).
+    fn linked_relation(&self, name: &str) -> Option<&MetaRelation> {
+        self.model.relations.iter().find(|r| r.name == name && !r.owns_fk)
+    }
+
+    /// The rows linked through `rel` to a target row whose key is one of `keys`; `None`, the rows
+    /// linked to none (`filter[tag]=`, as `filter[zone]=` is the rows with no zone). The subquery
+    /// is search's, keyed by id instead of label.
+    fn linked(&self, rel: &MetaRelation, keys: Option<&[String]>) -> Result<Expr> {
+        use sea_orm::sea_query::ExprTrait;
+        if keys.is_some_and(|k| k.is_empty()) {
+            return Ok(Expr::cust("1 = 0")); // an empty set allows nothing
+        }
+        let target = self.registry.by_table(&rel.target).ok_or_else(|| {
+            Error::BadRequest(format!("cannot filter by '{}': its target is not registered", rel.name))
+        })?;
+        // Where the links are, the column naming our row, and the one naming the target's.
+        let (from, ours, theirs) = match self.model.nm.get(&rel.name).filter(|_| rel.is_nm) {
+            Some(nm) => (nm.junction.clone(), nm.source_col.clone(), nm.target_col.clone()),
+            None => (rel.target.clone(), rel.to_col.clone(), target.pk_col()),
+        };
+        let t = Alias::new(&from);
+        let mut sub = Query::select()
+            .column((t.clone(), Alias::new(&ours)))
+            .from(t.clone())
+            // `NOT IN` a set holding a NULL is never true: the rows with no link need it gone.
+            .and_where(Expr::col((t.clone(), Alias::new(&ours))).is_not_null())
+            .to_owned();
+        if let Some(keys) = keys {
+            let vals: Vec<DbValue> = keys.iter().map(|k| target.pk_value(k)).collect();
+            sub.and_where(Expr::col((t, Alias::new(&theirs))).is_in(vals));
+        }
+        let here = Expr::col((Alias::new(&self.model.table), Alias::new(&rel.from_col)));
+        Ok(match keys {
+            Some(_) => here.in_subquery(sub),
+            None => here.not_in_subquery(sub),
+        })
+    }
+
     /// The column a filter names: a to-one relation's FK, else the column itself. A filter may
     /// name a *relation* — `filter[zone]=7` on a record table is the FK match its user means,
     /// spelled in the vocabulary the columns publish, so a caller never has to know the column is
@@ -1119,6 +1234,11 @@ where
             });
         }
         for (name, val) in &q.eq {
+            if let Some(rel) = self.linked_relation(name) {
+                let key = [val.clone()];
+                cond = cond.add(self.linked(rel, (!val.is_empty()).then_some(&key[..]))?);
+                continue;
+            }
             let c = self.filter_column(name)?;
             // An empty value means "no value" — `filter[zone]=` finds the rows with no zone, which an
             // equality can't otherwise express. Clearing a filter in the UI drops the key entirely, so
@@ -1146,6 +1266,10 @@ where
             }
         }
         for (name, values) in &q.one_of {
+            if let Some(rel) = self.linked_relation(name) {
+                cond = cond.add(self.linked(rel, Some(values))?);
+                continue;
+            }
             let c = self.filter_column(name)?;
             let def = c.def();
             let ct = def.get_column_type();
@@ -1325,6 +1449,12 @@ where
     fn label(&self) -> Option<Label> {
         self.model.label.clone()
     }
+    fn pk_value(&self, key: &str) -> DbValue {
+        match pk_column::<E>() {
+            Some(c) => str_to_db(c.def().get_column_type(), key),
+            None => DbValue::from(key.to_string()),
+        }
+    }
     async fn list_in(&self, col: &str, vals: &[Value]) -> Result<Vec<Value>> {
         let c = column::<E>(col).ok_or_else(|| Error::BadRequest(format!("unknown column: {col}")))?;
         let mut out = Vec::new();
@@ -1352,6 +1482,26 @@ where
     E::Model: Serialize + Sync + IntoActiveModel<E::ActiveModel>,
     E::ActiveModel: ActiveModelTrait<Entity = E> + Default + Send + Sync,
 {
+    /// A refused write as this entity knows it: the app's words for the constraint, and the field
+    /// or to-one relation the database's column is — when the database named one, of this table
+    /// (a refusal from another table, an N:M link's say, names none of these fields).
+    fn refine(&self, e: Error) -> Error {
+        let Error::Conflict(mut c) = e else { return e };
+        if let Some(name) = &c.constraint {
+            let words = self.model.constraint_messages.iter().find(|(n, _)| n == name);
+            c.message = words.map(|(_, m)| m.clone());
+        }
+        let ours = c.table.as_deref().is_none_or(|t| t == self.model.table);
+        if let (Some(column), true) = (&c.column, ours) {
+            c.field = self.columns().iter().find_map(|col| match col {
+                Column::Relation { name, fk_column: Some(fk), .. } if fk == column => Some(name.clone()),
+                Column::Field { name, .. } if name == column => Some(name.clone()),
+                _ => None,
+            });
+        }
+        Error::Conflict(c)
+    }
+
     /// Insert a prepared row (and its N:M links) on `txn`, returning the **raw** stored row. Relations are
     /// not resolved here: that reads through the pool, which would need a second connection while `txn`
     /// holds the first — a deadlock on a single-connection pool. Callers that want the finished view call
@@ -1500,20 +1650,33 @@ where
 
     async fn create(&self, body: &Value) -> Result<Value> {
         let prepared = self.prepare(body, true)?;
-        let txn = self.db.begin().await?;
-        let full = self.insert_prepared(&txn, prepared).await?;
-        txn.commit().await?;
+        let full = async {
+            let txn = self.db.begin().await?;
+            let full = self.insert_prepared(&txn, prepared).await?;
+            txn.commit().await?;
+            Ok(full)
+        }
+        .await
+        .map_err(|e| self.refine(e))?;
         self.finish(&full).await
     }
 
     async fn update(&self, pk: &str, body: &Value) -> Result<Option<Value>> {
         let prepared = self.prepare(body, false)?;
-        let txn = self.db.begin().await?;
-        let Some(full) = self.update_prepared(&txn, pk, prepared).await? else {
-            return Ok(None);
-        };
-        txn.commit().await?;
-        Ok(Some(self.finish(&full).await?))
+        let full = async {
+            let txn = self.db.begin().await?;
+            let Some(full) = self.update_prepared(&txn, pk, prepared).await? else {
+                return Ok(None);
+            };
+            txn.commit().await?;
+            Ok(Some(full))
+        }
+        .await
+        .map_err(|e| self.refine(e))?;
+        match full {
+            Some(full) => Ok(Some(self.finish(&full).await?)),
+            None => Ok(None),
+        }
     }
 
     /// One transaction for the whole batch — see [`Accessor::write_batch`] for why this can't be a loop
@@ -1540,7 +1703,7 @@ where
         let txn = self.db.begin().await?;
         let mut applied = BatchApplied::default();
         for (i, (pk, p)) in prepared.into_iter().enumerate() {
-            let reject = |e| Error::BatchRejected(vec![(i, e)]);
+            let reject = |e| Error::BatchRejected(vec![(i, self.refine(e))]);
             match &pk {
                 Some(pk) => {
                     let found = self.update_prepared(&txn, pk, p).await.map_err(reject)?;

@@ -47,6 +47,9 @@ Go through the list before a deployment goes out ([APP.md §9](APP.md#9-checklis
 - [ ] **`on_read` / `on_write` never mask a value.** They are a storage codec, an inverse pair that
       also fills the edit form; a secret is `write_only` or `hidden`, and shown differently by a
       formatter ([CRUD.md → A column's way in and out](CRUD.md#a-columns-way-in-and-out)).
+- [ ] **A rule about which rows may be linked lives in the data**, a validator or the database,
+      not only in a form's `choices`: an import, another form or an `Engine` call passes no form
+      ([CRUD.md → Choices](CRUD.md#choices)).
 - [ ] **`auth_*` tables are registered only through their `meta_model()`** (`user`, `group`,
       `api_key`, `passkey`, `lockout::{username,ip}_meta_model`), and `auth::recovery::entity` not
       at all: every row of it is a credential hash ([AUTH.md → The accounts panel](AUTH.md#the-accounts-panel)).

@@ -26,7 +26,15 @@ http = "1"                       # the `authz` gate trait takes `http::HeaderMap
 # Unix seconds) serialize as an `i64`, which the engine reads every model through (docs/TIME.md §1).
 # `with-rust_decimal` binds a `NUMERIC` / `DECIMAL` column as a `rust_decimal::Decimal`, never an `f64`
 # (docs/CRUD.md → Money). One of SeaORM's own defaults, named so it can't go missing.
-sea-orm = { workspace = true, features = ["with-chrono", "with-rust_decimal", "serde"] }
+# `sqlx-dep` reaches the driver's error underneath a `DbErr`: its kind and constraint name, which
+# SeaORM's `SqlErr` drops, so a database refusal can be shown in the form (docs/CRUD.md → When the
+# database refuses a write).
+sea-orm = { workspace = true, features = ["with-chrono", "with-rust_decimal", "serde", "sqlx-dep"] }
+# Only to switch on `sea_orm::sqlx::postgres`: PostgreSQL alone says which column a refusal is about
+# (`column_name`, and a unique violation's key), and that is on its error type, not on sqlx's trait.
+# Named through SeaORM's re-export, so a SeaORM that moves to another sqlx fails to compile here
+# rather than silently never matching.
+sqlx = { version = "0.9", default-features = false, features = ["postgres"] }
 axum = "0.8"                     # always on: every surface is an axum handler or extractor
 askama = { version = "0.16", default-features = false, features = ["derive", "std"] } # no `config`: it reads askama.toml with the unmaintained basic-toml
 csv = "1"                        # the table's import and export

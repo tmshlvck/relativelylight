@@ -7,7 +7,10 @@ use super::render;
 use super::state::{Done, Mode, ViewState};
 use super::Outcome;
 use crate::authz::{Decision, Operation};
-use crate::crud::{Cardinality, Column, Engine, Error, ListQuery, Result, ValidationErrors};
+use crate::crud::engine::find;
+use crate::crud::{
+    Cardinality, Column, Conflict, ConflictKind, Engine, Error, ListQuery, Result, ValidationErrors,
+};
 use crate::time::Tz;
 use http::HeaderMap;
 use serde_json::Value;
@@ -25,6 +28,9 @@ pub(crate) struct Surface<'a> {
     /// `Table::fixed_in` sets each one must hold a value in. An update or delete of one row is
     /// refused unless the row is inside them — the other half of the form not rendering them.
     pub(crate) pins: crate::crud::text::Pins,
+    /// The relations the form narrowed (`Form::choices`): `(relation, filters on its target)`;
+    /// empty for a table's dialogs, which narrow nothing. A create or update posting an id outside them is refused beside the field.
+    pub(crate) choices: &'a [(String, Vec<(String, String)>)],
     /// The writes this surface offers. Anything else is refused before the gate is asked: a
     /// control the page doesn't draw must not be reachable by posting its name.
     pub(crate) writes: Writes,
@@ -188,8 +194,9 @@ struct Applied {
 }
 
 /// A create (`creating`) or an update of row `id`, from the posted form. A refusal beside the
-/// fields — a value outside a set pin, a relation naming no row, the engine's own validation — is
-/// `Err(Error::Validation)`, which [`apply`] turns into the re-rendered dialog.
+/// fields — a value outside a set pin or the relation's choices, a relation naming no row, the
+/// engine's own validation, the database refusing it — is `Err(Error::Validation)`, which
+/// [`apply`] turns into the re-rendered dialog.
 async fn save(
     s: &Surface<'_>,
     cols: &[Column],
@@ -211,13 +218,18 @@ async fn save(
         }
     }
     s.pins.apply(&mut write_body, cols, tz);
-    if !creating {
-        in_view(s.engine, s.slug, &s.pins, id).await?;
-    }
+    let before = match creating {
+        true => None,
+        false => {
+            in_view(s.engine, s.slug, &s.pins, id).await?;
+            s.engine.get(s.slug, id).await.ok()
+        }
+    };
     // A set pin refuses a value outside it the way a validator would: beside the field, with the
     // operator's input kept. Checked before the backend sees the body, so a write that would move
-    // a row out of the view never happens.
-    let outside = s.pins.refusals(&write_body, cols, creating);
+    // a row out of the view never happens. The form's choices likewise.
+    let mut outside = s.pins.refusals(&write_body, cols, creating);
+    outside.extend(unchosen(s.engine, cols, s.choices, &write_body, before.as_ref()).await?);
     if !outside.is_empty() {
         let mut errors = ValidationErrors::new();
         for (name, message) in outside {
@@ -229,15 +241,91 @@ async fn save(
     if !unknown.is_empty() {
         return Err(Error::Validation(unknown));
     }
-    let (before, row) = match creating {
-        true => (None, s.engine.create(s.slug, &write_body).await?),
-        false => {
-            let before = s.engine.get(s.slug, id).await.ok();
-            (before, s.engine.update(s.slug, id, &write_body).await?)
-        }
+    let written = match creating {
+        true => s.engine.create(s.slug, &write_body).await,
+        false => s.engine.update(s.slug, id, &write_body).await,
+    };
+    let row = match written {
+        // Nothing was committed (the backend's transaction rolled back), so nothing is audited.
+        Err(Error::Conflict(c)) => return Err(Error::Validation(refused(&c, cols, s.renders, creating))),
+        other => other?,
     };
     let key = render::text(row.get(&s.engine.pk(s.slug)?));
     Ok(Applied { before, after: Some(row), gone: Vec::new(), key: Some(key), done: None })
+}
+
+/// A message per narrowed relation whose posted ids aren't all target rows matching its filters —
+/// the row's own current ones excepted (`before`, the row being edited), which the form shows still
+/// chosen so an unchanged save keeps them. Blank is no id, and not refused here.
+async fn unchosen(
+    engine: &Engine,
+    cols: &[Column],
+    choices: &[(String, Vec<(String, String)>)],
+    body: &Value,
+    before: Option<&Value>,
+) -> Result<Vec<(String, String)>> {
+    let ids = |v: Option<&Value>, nested: bool| -> Vec<String> {
+        let one = |v: &Value| match nested {
+            true => render::text(v.get("id")),
+            false => render::text(Some(v)),
+        };
+        match v {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(items)) => items.iter().map(one).collect(),
+            Some(v) => vec![one(v)],
+        }
+    };
+    let mut out = Vec::new();
+    for (name, filters) in choices {
+        let Some(Column::Relation { target, .. }) = find(cols, name) else { continue };
+        let current = ids(before.and_then(|row| row.get(name)), true);
+        let new: Vec<String> = ids(body.get(name), false)
+            .into_iter()
+            .filter(|id| !id.is_empty() && !current.contains(id))
+            .collect();
+        let pins = crate::crud::text::Pins { eq: filters.clone(), sets: Vec::new() };
+        if !engine.outside(target, &pins, &new).await?.is_empty() {
+            out.push((name.clone(), super::widgets::OUTSIDE_CHOICES.to_string()));
+        }
+    }
+    Ok(out)
+}
+
+/// A write the database refused ([`Error::Conflict`]), as the form shows a refusal: under the field
+/// it names when this form shows that field, else in the banner. The words are the app's
+/// (`MetaModel::constraint_message`), else a plain default — never the database's own message,
+/// which names tables and constraints.
+fn refused(
+    c: &Conflict,
+    cols: &[Column],
+    renders: &(dyn Fn(&str) -> bool + Send + Sync),
+    creating: bool,
+) -> ValidationErrors {
+    let named = c.field.as_deref().and_then(|f| find(cols, f));
+    // What the form actually drew: rendered, writable, and not create-only on an edit.
+    let shown = named.filter(|col| {
+        renders(col.name())
+            && super::widgets::writable(col)
+            && (creating || !matches!(col, Column::Field { create_only: true, .. }))
+    });
+    let mut errors = ValidationErrors::new();
+    match (shown, &c.message) {
+        (Some(col), Some(words)) => errors.field(col.name(), words.clone()),
+        (Some(col), None) => errors.field(
+            col.name(),
+            match c.kind {
+                ConflictKind::Unique => "already used",
+                _ => "refused by the database",
+            },
+        ),
+        (None, Some(words)) => errors.general(words.clone()),
+        (None, None) => errors.general(match (c.kind, named) {
+            (ConflictKind::Unique, Some(col)) => format!("{}: already used", render::label_of(col)),
+            (ConflictKind::Unique, None) => "Another row already has this value.".to_string(),
+            _ => "The database refused this change.".to_string(),
+        }),
+    }
+    errors
 }
 
 /// Refuse a row a view's pins leave out — a `404`, as the row isn't there as far as this view is

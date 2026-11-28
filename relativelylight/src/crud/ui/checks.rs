@@ -22,14 +22,23 @@ pub(crate) fn renders(only: &[String], omit: &[String], name: &str) -> bool {
     included && !omit.iter().any(|n| n == name)
 }
 
-/// Whether `name` is something this entity can be filtered by: any published field, or a to-one
-/// relation (whose FK the backend resolves).
+/// Whether `name` is something this entity's listing can be filtered by: any published field, or
+/// any relation — a to-one by its foreign key, a to-many (N:M, or the other side of a to-one) by
+/// the rows it links (`filter[tag]=3`: the posts tagged 3).
 pub(crate) fn is_filterable(cols: &[Column], name: &str) -> bool {
     cols.iter().any(|c| match c {
         // Not a write-only column (a password hash): an exact match on it confirms a guess.
         Column::Field { name: n, write_only, .. } => n == name && !write_only,
-        Column::Relation { name: n, fk_column, .. } => n == name && fk_column.is_some(),
+        Column::Relation { name: n, .. } => n == name,
     })
+}
+
+/// Whether `name` can be **pinned** (`Table::fixed_filter`, `fixed_in`): a field, or a to-one
+/// relation that owns its foreign key. A pin is written into every save, and a value written into
+/// a to-many would replace its whole set of links.
+pub(crate) fn is_pinnable(cols: &[Column], name: &str) -> bool {
+    is_filterable(cols, name)
+        && !cols.iter().any(|c| matches!(c, Column::Relation { name: n, fk_column: None, .. } if n == name))
 }
 
 /// Refuse a default sort the backend would reject, naming the column — a table that silently ignored
@@ -143,6 +152,41 @@ pub(crate) fn check_initial(
                     "crud({slug}): initial value for '{name}': no such column or relation"
                 )))
             }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a [`choices`](super::Form::choices) the form can't honour, naming it: a name that is no
+/// relation, one the form doesn't render (a narrowing of an input that isn't there does nothing),
+/// no filter at all, or a filter its target can't apply (which would refuse the whole listing at
+/// render time anyway, less clearly).
+pub(crate) fn check_choices(
+    engine: &crate::crud::Engine,
+    slug: &str,
+    cols: &[Column],
+    choices: &[(String, Vec<(String, String)>)],
+    rendered: &dyn Fn(&str) -> bool,
+) -> Result<()> {
+    for (name, filters) in choices {
+        let refuse = |why: &str| Err(Error::BadRequest(format!("crud({slug}): choices for '{name}': {why}")));
+        match find(cols, name) {
+            Some(c @ Column::Relation { .. }) if widgets::writable(c) && rendered(name) => {}
+            Some(Column::Relation { .. }) => {
+                return refuse("this form doesn't show it, so there is no input to narrow")
+            }
+            Some(Column::Field { .. }) => {
+                return refuse("it is a field, not a relation — a field's closed set is `MetaField::options`")
+            }
+            None => return refuse("no such relation"),
+        }
+        if filters.is_empty() {
+            return refuse("no filter: say which of its rows to offer");
+        }
+        let Some(Column::Relation { target, .. }) = find(cols, name) else { continue };
+        let target_cols = engine.columns(target)?;
+        if let Some((bad, _)) = filters.iter().find(|(f, _)| !is_filterable(&target_cols, f)) {
+            return refuse(&format!("{target} can't be filtered by '{bad}': no such column or relation"));
         }
     }
     Ok(())

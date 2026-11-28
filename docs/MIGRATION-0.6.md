@@ -36,3 +36,33 @@ reason can put them back.
 - **Typed input that used to pass**: `1e3`, `1,5` and a value with more decimal places than the
   column's scale are field errors now. The scale one was rounded by PostgreSQL before. A CSV
   produced by a spreadsheet with a decimal comma needs its numbers written with a point.
+
+## 2. A database refusal is a `Conflict`, and a form shows it
+
+A write the database refuses — a unique, foreign-key or check constraint, or a trigger raising one
+of those — is shown in the form now ([CRUD.md → When the database refuses a
+write](CRUD.md#when-the-database-refuses-a-write)).
+
+**What can break:**
+
+- **`Error::Conflict` carries a `Conflict`, not a `String`.** A `match` arm `Error::Conflict(msg)`
+  is a type error; the database's message is `c.db_message`:
+
+  ```rust
+  Err(Error::Conflict(c)) => tracing::info!(constraint = ?c.constraint, "{}", c.db_message),
+  ```
+
+  It is boxed (`Error::Conflict(Box<Conflict>)`); its fields read through the box as above. An
+  out-of-crate `Accessor` returns one as `Err(Conflict::new(ConflictKind::Unique, message).into())`.
+- **`Form::submit`, `Table::submit`, `Admin::submit` and `Picker::submit` no longer return
+  `Err(Error::Conflict)`** for a refused create or update. They return `Ok(Outcome::Invalid(state))`,
+  which a handler written as the docs show already re-renders with a `422`. A handler that caught
+  the `409` to show a page of its own can drop that arm, and give the words with
+  `MetaModel::constraint_message` instead.
+- **A `CHECK` violation is `Error::Conflict` (`409`)**, where it was `Error::Backend` (`500`).
+- **The database's message is not shown in the form**: a trigger whose `RAISE` text was meant for
+  people gets the default ("refused by the database") until its constraint has words:
+
+  ```rust
+  work_order.constraint_message("work_order_customer_address", "The address must be one of the airline's own.");
+  ```

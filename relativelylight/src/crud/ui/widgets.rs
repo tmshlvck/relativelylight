@@ -83,12 +83,14 @@ impl<'r> Relations<'r> {
 }
 
 /// What one form, for one request, adds to the columns: initial values for a create
-/// (`Form::initial`, `Table::initial`), and the sets a pinned view's writes must stay in
-/// (`Table::fixed_in`), which narrow those columns' inputs to the set.
+/// (`Form::initial`, `Table::initial`), the sets a pinned view's writes must stay in
+/// (`Table::fixed_in`), which narrow those columns' inputs to the set, and the target rows a
+/// relation offers (`Form::choices`): the target's rows matching filters.
 #[derive(Default)]
 pub(crate) struct Presets<'p> {
     pub initial: &'p [(String, Value)],
     pub sets: &'p [(String, Vec<String>)],
+    pub choices: &'p [(String, Vec<(String, String)>)],
 }
 
 impl Presets<'_> {
@@ -98,7 +100,14 @@ impl Presets<'_> {
     fn set_of(&self, name: &str) -> Option<&[String]> {
         self.sets.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_slice())
     }
+    fn choices_of(&self, name: &str) -> Option<&[(String, String)]> {
+        self.choices.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_slice())
+    }
 }
+
+/// How a chosen row outside a relation's [choices](Presets::choices) is shown: still selected, so
+/// saving the form keeps it, and marked, so the operator sees it is no longer one to pick.
+pub(crate) const OUTSIDE_CHOICES: &str = "not one of the choices";
 
 /// Build the form's fields for one entity.
 ///
@@ -126,6 +135,11 @@ pub(crate) async fn fields(
         let (widget, create) = match presets.set_of(&name) {
             // A pinned set is a choice among rows the view already names; a new row isn't one.
             Some(set) => (within(engine, col, row, state, tz, rel, presets, set).await?, String::new()),
+            // Likewise a relation narrowed to the app's choices: "+ New" would make a row outside
+            // them, which the save would then refuse.
+            None if presets.choices_of(&name).is_some() => {
+                (widget(engine, col, row, state, tz, rel, presets).await?, String::new())
+            }
             None => {
                 let create = match col {
                     Column::Relation { target, create, .. } => {
@@ -269,7 +283,8 @@ async fn widget(
             };
             let many = *cardinality == Cardinality::ToMany;
             let ids = relation_values(name, row, state, presets);
-            relation(engine, rel, name, target, *picker_threshold, many, ids, linked).await
+            let choices = presets.choices_of(name);
+            relation(engine, rel, name, target, *picker_threshold, many, ids, linked, choices).await
         }
     }
 }
@@ -280,7 +295,11 @@ async fn widget(
 ///
 /// `relation` is the relation's name on `rel.slug` (what the picker's `?pick=` names), `threshold`
 /// its own `picker_threshold`; `ids` the current selection, and `linked` the same selection with
-/// labels when they're already in hand.
+/// labels when they're already in hand. `choices`, when the form narrowed the relation, are
+/// filters on the target (`filter[name]=value`, ANDed): only the rows matching them are offered —
+/// in the `<select>` by the same query, in the picker by the same filters in its URL — and a chosen
+/// row outside them stays chosen, marked ([`OUTSIDE_CHOICES`]), rather than silently dropped by the
+/// next save.
 #[allow(clippy::too_many_arguments)] // one relation's facts, passed straight through
 pub(crate) async fn relation(
     engine: &Engine,
@@ -291,9 +310,20 @@ pub(crate) async fn relation(
     many: bool,
     ids: Vec<String>,
     linked: Option<Vec<Opt>>,
+    choices: Option<&[(String, String)]>,
 ) -> Result<Widget> {
     let threshold = engine.threshold_for(threshold);
     let listable = rel.permits(engine, target, Operation::List).await;
+    let filters: Vec<(String, String)> = choices.unwrap_or_default().to_vec();
+    // The chosen ids the filters leave out (none when the relation isn't narrowed).
+    let out: Vec<String> = match choices {
+        Some(_) => {
+            let pins = crate::crud::text::Pins { eq: filters.clone(), sets: Vec::new() };
+            engine.outside(target, &pins, &ids).await?
+        }
+        None => Vec::new(),
+    };
+    let outside = |id: &str| out.iter().any(|o| o == id);
     let as_options = |page: &crate::crud::Page| -> Vec<Opt> {
         page.data
             .iter()
@@ -307,8 +337,27 @@ pub(crate) async fn relation(
         // Every row: a posted multi-select *replaces* the relation set, so a linked row the
         // list left out would be unlinked by saving. (`per_page: 0` is the backend's
         // default page, not "no limit".)
-        true => ListQuery { all: true, ..Default::default() },
-        false => ListQuery { per_page: threshold.max(1), ..Default::default() },
+        true => ListQuery { all: true, eq: filters.clone(), ..Default::default() },
+        false => ListQuery { per_page: threshold.max(1), eq: filters.clone(), ..Default::default() },
+    };
+    // The rows a `<select>` lists, plus the chosen ones outside the choices — appended, selected
+    // and marked, so an unchanged save posts them back.
+    let listed = |page: &crate::crud::Page, kept: Vec<Opt>| -> Vec<Opt> {
+        let mut options = as_options(page);
+        options.extend(kept);
+        options
+    };
+    let kept = match out.is_empty() {
+        false => {
+            let linked = linked.as_ref().map(|l| {
+                l.iter()
+                    .filter(|o| out.contains(&o.value))
+                    .map(|o| Opt { value: o.value.clone(), label: o.label.clone(), selected: true })
+                    .collect()
+            });
+            mark(chosen_options(engine, target, &out, linked, listable).await?)
+        }
+        true => Vec::new(),
     };
     let select = |options: Vec<Opt>| match many {
         true => Widget::Multi { options },
@@ -318,16 +367,32 @@ pub(crate) async fn relation(
     let probe = if listable { Some(engine.list(target, &query(false), true).await?) } else { None };
     let picker = engine.picker_route();
     match (&probe, picker) {
-        (Some(page), _) if page.total <= threshold => Ok(select(as_options(page))),
+        (Some(page), _) if page.total <= threshold => Ok(select(listed(page, kept))),
         // No picker to open: the whole list, however long. A page that errored once its
         // table grew past a number would be worse than a long menu.
-        (Some(_), None) => Ok(select(as_options(&engine.list(target, &query(true), true).await?))),
-        (Some(page), Some(path)) => Ok(Widget::Picked {
-            chosen: chosen_options(engine, target, &ids, linked, true).await?,
-            many,
-            src: super::picker::pick_href(path, rel.slug, relation, None),
-            note: format!("{} {target} rows — too many to list here.", page.total),
-        }),
+        (Some(_), None) => {
+            Ok(select(listed(&engine.list(target, &query(true), true).await?, kept)))
+        }
+        (Some(page), Some(path)) => {
+            let mut chosen = chosen_options(engine, target, &ids, linked, true).await?;
+            for o in chosen.iter_mut().filter(|o| outside(&o.value)) {
+                o.label = marked(&o.label);
+            }
+            let mut src = super::picker::pick_href(path, rel.slug, relation, None);
+            // The picker is the target's table, which reads `filter[…]` from its URL as any table
+            // does, and keeps them through its paging and search.
+            let pairs: Vec<(String, String)> =
+                filters.iter().map(|(name, value)| (format!("filter[{name}]"), value.clone())).collect();
+            if !pairs.is_empty() {
+                src.push_str(&format!("&{}", crate::urlform::query(&pairs)));
+            }
+            Ok(Widget::Picked {
+                chosen,
+                many,
+                src,
+                note: format!("{} {target} rows — too many to list here.", page.total),
+            })
+        }
         // The caller may not list the target: what this row already links to (the row's
         // own read shows those labels anyway), and no way to browse for more.
         (None, _) => Ok(Widget::Picked {
@@ -358,6 +423,16 @@ pub(crate) async fn create_src(
         return String::new();
     }
     super::picker::pick_href(path, rel.slug, relation, Some(("new", "1")))
+}
+
+/// `label`, marked as a chosen row outside the relation's choices.
+fn marked(label: &str) -> String {
+    format!("{label} ({OUTSIDE_CHOICES})")
+}
+
+/// Options for chosen rows outside the choices: selected, and marked.
+fn mark(options: Vec<Opt>) -> Vec<Opt> {
+    options.into_iter().map(|o| Opt { label: marked(&o.label), selected: true, value: o.value }).collect()
 }
 
 /// The `{id, label}` pairs an edited row embeds for a relation.

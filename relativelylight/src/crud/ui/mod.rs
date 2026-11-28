@@ -69,7 +69,7 @@ pub use state::{Done, Mode, ViewState};
 pub use table::Table;
 
 pub(crate) use checks::{
-    banner, check_fields, check_initial, check_sort, check_widgets, csv_header, is_filterable,
+    banner, check_choices, check_fields, check_initial, check_sort, check_widgets, csv_header, is_filterable, is_pinnable,
     range_kind, render_err, renders, RangeKind,
 };
 pub(crate) use write::{apply, authorize, csrf_token, in_view, Surface, Writes};
@@ -94,7 +94,8 @@ pub enum Outcome {
     /// Applied. Redirect to this **relative** URL (`?entity=post&page=2#row-7`), which is the list
     /// the write came from, scrolled to the row that changed.
     Done(String),
-    /// Refused by validation. Re-render the surface with this state: the dialog reopens with the
-    /// messages beside the fields and the operator's input still in them. Answer `422`.
+    /// Refused — by validation, or by the database (a unique, foreign-key or check constraint).
+    /// Re-render the surface with this state: the dialog reopens with the messages beside the
+    /// fields (or in its banner) and the operator's input still in them. Answer `422`.
     Invalid(ViewState),
 }

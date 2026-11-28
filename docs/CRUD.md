@@ -60,6 +60,7 @@ add labels/help/defaults, attach validators, or declare N:M.
 | `.label_columns(cols, sep)` / `.label_column(col)` | mut | Label rows by columns joined by `sep` — and let *other* entities sort and search by a relation pointing here (below). |
 | `validate_row: Option<...>` | field | Cross-field validator (see [validation](#validation--transforms)). |
 | `.view_path(t)` / `.picker_create(b)` / `.picker_create_fields([…])` / `.row_class(f)` | mut | The [entity as a whole](#entity-wide-settings): its rows' own page, "+ New", a row's CSS class. |
+| `.constraint_message(name, words)` | mut | What a form says when the database refuses a write through constraint `name` ([below](#when-the-database-refuses-a-write)). |
 
 `Crud::register(mm, gate)` consumes the model and takes its authorization gate (`authz::Open` for
 ungated — see [docs/AUTH.md](AUTH.md)). FK relations need no `relate`; `relate` exists only because
@@ -452,7 +453,7 @@ parses it; `ViewState::default()` is page 1, unsorted, unfiltered. Every link th
 | Param | Meaning |
 |---|---|
 | `q=<term>` | [search](#search): rows where what the table shows contains `term` |
-| `filter[<name>]=<val>` | **exact** match. `<name>` is a column the table shows (not a write-only one) *or* a to-one relation (`filter[author]=7` → `author_id = 7`); an empty value matches rows that have none (`IS NULL`), and `*` means **no filter** — the value the toolbar's "all" submits, since a `<select>` must submit something and the empty one is taken |
+| `filter[<name>]=<val>` | **exact** match. `<name>` is a column the table shows (not a write-only one) *or* a relation: a to-one by its key (`filter[author]=7` → `author_id = 7`), a to-many by the rows it links (`filter[tag]=3`, the posts tagged 3, through the N:M link table; `filter[post]=9` on authors, the author of post 9); an empty value matches rows that have none (`IS NULL`), and `*` means **no filter** — the value the toolbar's "all" submits, since a `<select>` must submit something and the empty one is taken |
 | `filter[<col>][from]=<v>` / `filter[<col>][to]=<v>` | a **range**, `>=` / `<=`, either end optional; an empty value is an open end. Applied only by a table that declared [`range_filter`](#range-filters) for the column, which reads a `.datetime()` column's bounds as dates in the viewer's zone |
 | `sort=views:desc,title` | sort by sortable columns the table shows; any other key is dropped. A **relation** sorts by the label its cells show |
 | `page` / `per_page` | pagination (`per_page` defaults to the component's, else 25) |
@@ -526,11 +527,13 @@ and import — the things that act on the table as a whole, not on the rows you 
 
 [`crud::Error`](https://docs.rs/relativelylight/latest/relativelylight/crud/enum.Error.html) maps to
 **400** (bad body / unknown column), **401** (the model's gate needs a login), **403** (denied, *or* a
-failed CSRF check), **404** (unknown entity / missing row), **405** (read-only), **409** (a unique or
-foreign-key constraint rejected the write), **422** (validation), **500** (other DB error) — via
+failed CSRF check), **404** (unknown entity / missing row), **405** (read-only), **409** (a unique,
+foreign-key or check constraint rejected the write: `Error::Conflict`, whose `Conflict` says which
+constraint and field), **422** (validation), **500** (other DB error) — via
 `IntoResponse`, as plain text, because a page-level error belongs in your shell. A `Validation` error
 from a posted form is not an error at all to the UI: `submit` returns `Outcome::Invalid` so the dialog
-can re-render with the messages in place.
+can re-render with the messages in place. Neither is a `Conflict` from a form's write
+([below](#when-the-database-refuses-a-write)); called directly, `Engine` still returns it.
 
 ### CSRF on writes
 
@@ -827,6 +830,47 @@ pub weight_kg: Option<Decimal>, // NUMERIC, any scale
 
 `examples/crud` has a price list at `/product`, with a money column and a weight.
 
+### When the database refuses a write
+
+Some rules only the database can keep: a unique index, a foreign key, a `CHECK`, a trigger that
+looks at another table (a work order's address must be one of its airline's, which a link table
+says). When one refuses a write from a `Form`, a `Table`'s dialog or the picker's create form, the
+form comes back as it does for a validator's refusal: `Outcome::Invalid`, `422`, the dialog
+reopened, the operator's input still in it, nothing committed and nothing audited.
+
+The message goes **under the field** the database names, when the form shows that field, and in
+the **banner** otherwise. PostgreSQL names the column for a unique violation on one column (from
+its key) and for a trigger that sets one; it names none for a key of several columns or a `CHECK`
+on the table, and SQLite never names one, so those go in the banner. A column is matched to the
+field of that name, or to the to-one relation whose foreign key it is.
+
+The words are the app's, per constraint:
+
+```rust
+work_order.constraint_message("work_order_customer_address", "The address must be one of the airline's own.");
+```
+
+```sql
+-- the trigger names both: the constraint finds the words, the column the field
+RAISE EXCEPTION 'address % is not operator %''s', NEW.customer_address_id, NEW.operator_id
+  USING ERRCODE = 'foreign_key_violation', COLUMN = 'customer_address_id',
+        CONSTRAINT = 'work_order_customer_address';
+```
+
+Without them the form says **"already used"** for a unique violation and **"refused by the
+database"** for anything else (in the banner: "Another row already has this value." / "The
+database refused this change."). The form never shows the database's own message: it names
+tables and constraints, and a trigger's text is written for whoever reads the log. It is on the
+`Conflict` (`db_message`) for the app to log. A unique index names its constraint too
+(`CREATE UNIQUE INDEX tag_name …` is `tag_name`), so it can have words of its own; SQLite names
+none, so there only the defaults apply.
+
+Only a write from a form is shown this way. `Engine::create` / `update` still return
+`Err(Error::Conflict(c))`, with `c.kind` (`Unique`, `ForeignKey`, `Check`), `c.constraint`,
+`c.column`, `c.field` and `c.message`, so an app's own handler can tell the cases apart. A CSV import is
+unchanged: the file applies nothing, and the row's line in its report carries the database's
+message, as it always has.
+
 ## Columns
 
 `Engine::columns(slug) -> Vec<Column>` is the structural description the UI renders from — and the
@@ -1040,7 +1084,7 @@ and in the examples.
 | `columns([…])` | which columns the **table** shows, and in what order (default: all of them) |
 | `fields([…])` / `omit([…])` | which columns the **dialog's form** shows, and in what order |
 | `sort(col)` / `sort_desc(col)` | the default sort, used until the URL says otherwise |
-| `filter(name)` | a filter `<select>` in the toolbar, for a column or a to-one relation |
+| `filter(name)` | a filter `<select>` in the toolbar, for a column or a relation (a to-many one too: the rows linked to the chosen target row) |
 | `fixed_filter(name, value)` | a filter **pinned** to one value, with no control — a table *about* that value, whose writes stay inside it ([below](#a-pinned-filter)) |
 | `range_filter(col)` | **from/to** inputs in the toolbar, `>=`/`<=`; dates in the viewer's zone for a `.datetime()` column ([below](#range-filters)) |
 | `fixed_in(name, values)` | a pin to a **set**, `name IN (…)`, with no control; writes must stay in it, and an empty set means no rows ([below](#a-pinned-set)) |
@@ -1096,8 +1140,10 @@ isn't using. A chip always shows the target's **label** (`Author: Ada Lovelace`)
 exact id lookup, rather than the id the URL carries.
 
 <a id="a-pinned-filter"></a>**A pinned filter.** `fixed_filter("zone", id)` makes a table that is
-*about* one value — a parent's child rows on the parent's own page. The value shows as a chip with no
-control, and it holds for everything the table does:
+*about* one value — a parent's child rows on the parent's own page. `name` is a field or a to-one
+relation: a pin is written into each save, which a to-many can't take (it would replace the row's
+links), so pinning one is a render-time error. The value shows as a chip with no control, and it
+holds for everything the table does:
 
 - **Listing, export, bulk delete** act on the pinned rows only.
 - **The create/edit form doesn't render the column.** A create is written with the pinned value, an
@@ -1278,6 +1324,61 @@ write is checked like any other. It must name a field the form renders; anything
 render-time error naming it, since it would do nothing. For a value the operator must not change,
 pin it instead (`Table::fixed_filter`), or write it in a hook.
 
+<a id="choices"></a>**Choices.** `choices(relation, filters)` offers only the target rows matching
+`filters` in a relation's input, for this request: the addresses of the airline a work order is
+for, its contacts, its aircraft. Each filter is `(name, value)` on the **target**, exactly as
+[`filter[name]=value`](#the-url-is-the-view) in a table's URL: a field, a to-one relation by the
+target's id, or a to-many one by the rows it links, an N:M link table included. Several are ANDed.
+Only a `Form` narrows: a `Table`'s dialogs, `Admin` and the picker's forms are the generic admin,
+and offer every row ([why](DESIGN.md#crud)).
+
+```rust
+// address.relate(&operator), contact.relate(&operator): the operator_address /
+// operator_contact link tables. aircraft has its own operator_id.
+Form::new(&engine, "work_order")
+    .initial("operator", op)
+    .choices("customeraddress", [("operator", op)])
+    .choices("customercontact", [("operator", op)])
+    .choices("aircraft", [("operator", op)])
+```
+
+- **Every input the relation may become** offers only the matching rows: the `<select>` (a
+  multi-select for a to-many) by the same query, and past the relation's `picker_threshold` the
+  [picker](#picker--choosing-from-a-large-relation), which opens with the same filters in its URL
+  (`&filter[operator]=7`), so its list, search and pages hold only those. The threshold is the
+  usual one, counted over the matching rows. Without JavaScript a `<select>` simply has fewer
+  options.
+- **A row already chosen outside them** stays chosen, marked "(not one of the choices)": the row
+  being edited keeps its stored address even when it is no longer the airline's, rather than
+  turning into "—" and being cleared by the next save.
+- **The save is checked against them**: a posted id outside them is refused under the field ("not
+  one of the choices"), other than the one the row already holds. The check is the `POST`'s `Form`,
+  built with the same filters — so build the same `Form` for both handlers.
+- **"+ New" is not offered** on a narrowed field: the new row would match no filter until the app
+  links it. Make it on the page that decides what belongs to the airline.
+
+<a id="a-choice-that-depends-on-another-field"></a>**A choice that depends on another field** — a
+post's publishing house must be one its author works with — is narrowed when the form renders, so
+the field it depends on has to be known by then. Two shapes do it with what is here:
+
+- **Ask for it first**, in the URL: `/work-orders/new?operator=7` renders the form with
+  `.initial("operator", 7)` and that operator's choices.
+- **Create in two steps**: the create form leaves the dependent field out and redirects to the
+  edit page (`.redirect("/post/{id}/edit")`), where the field it depends on is stored and the
+  form narrows by it. Leave that field off the edit form (`.omit(["author"])`), or a change to it
+  would be checked against the old narrowing. `examples/crud` does this for a post's house.
+
+Re-narrowing live while the operator changes the other field is not built
+([TODO.md](TODO.md#crud)).
+
+It is a convenience for the operator, not the rule: an import, another form over the entity and an
+`Engine` call pass no form. Where the rule matters, keep it where every surface meets it — a
+validator, or the database ([When the database refuses a write](#when-the-database-refuses-a-write)).
+`relation` must be a writable relation the form shows, with at least one filter its target can
+apply; a field (its closed set is [`options`](#enumerations-a-closed-set-of-values)), a relation it
+doesn't show, one a `fixed_in` set already narrows, or an unknown filter is a render-time error
+naming it. Unlike `fixed_in`, the listing is not narrowed: a `Table` still lists every row.
+
 ### `Admin` — a whole admin in one component
 
 ```rust
@@ -1378,7 +1479,9 @@ async fn pick(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) -> Resp
 The bare shell is your page shell without the navigation: Bootstrap and `crud::CSS`, no script.
 The URL names the **relation** (`/_rl/pick?pick=post.tag`), never the target, so only a real relation can
 be browsed. The rows are a `Table` render of the target, refused (`401`/`403`) when the caller may not
-list it. A picker leaves out the target's to-many columns: a stack of badges per row says nothing
+list it. It reads `filter[…]` from its URL as any table does, which is how a field narrowed by
+[`choices`](#choices) opens it (`?pick=work_order.customeraddress&filter[operator]=7`): the list,
+its search and its pages hold only the matching rows. A picker leaves out the target's to-many columns: a stack of badges per row says nothing
 about which row to choose. `Picker::per_page(n)` sets the dialog's page size (default 10). Both
 `examples/crud` and `examples/adminpanel` serve one; their seed has 56 authors and 56 tags.
 

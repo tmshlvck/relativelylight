@@ -175,6 +175,60 @@ Usage lives in the guides; open work is in [TODO.md](TODO.md).
   word. `with-rust_decimal` is not a feature (principle 3): it is one of SeaORM's defaults and
   costs no extra crates. A build without it would quietly fall back to floats, the one thing a
   money column must not do. `BigDecimal` waits for an app that needs more than 28 digits.
+- **A relation's choices are a filter on its target, set by the app's own form** (`Form::choices`,
+  [CRUD.md → Choices](CRUD.md#choices)). Which addresses a work order may print
+  depends on the airline the page is about, so the narrowing is set per request on the screen,
+  like `initial` and the pins (the rule above: it describes one screen). It is a convenience for
+  the operator, not the invariant: an import, another form and `Engine` pass no form, so a rule
+  that must hold lives where every surface meets it (a validator, a constraint, a trigger).
+  Decisions:
+  - **Only `Form` has it.** A narrowing depends on something the page fixes (the airline a work
+    order is for), and that is a page of the app's: a step of a create, a record's own edit. A
+    `Table`'s dialogs are the generic admin, which may change the very field the narrowing
+    depends on; a `Table::choices` existed briefly, and the example that used it narrowed a post's
+    house by the author stored on the row while the dialog let the author change. The rule that
+    must hold there is the database's.
+  - **A filter, not a list of ids.** It is the `filter[name]=value` every table already reads, so
+    the `<select>` runs it as its query and the picker (a table of the target) gets it in its URL
+    and keeps it through paging and search with nothing new. A first version carried the ids
+    themselves in the picker's URL (`&in=3&in=7`): a second way to narrow a listing, and a URL
+    that grew with the set. The filter's size doesn't.
+  - **A filter can go through a to-many relation**, because the usual source is a link table:
+    `filter[operator]=7` on `address`, through `operator_address`, is `id IN (SELECT address_id …
+    WHERE operator_id = 7)`, the subquery search already builds, keyed by id. Tables got it too.
+    A to-many can filter, never be pinned (`fixed_filter`, `fixed_in`): a pin is written into
+    each save, and a value written into a to-many replaces its links.
+  - **The threshold is the usual one**, counted over the matching rows: past it the picker opens
+    with the filter, below it the `<select>` lists them. No per-form switch.
+  - **The stored value outside the filter stays, and may be saved unchanged.** Dropping it from
+    the `<select>` would clear it on the next save of any other field. A posted id outside is
+    refused only when it isn't the one the row already holds: the check catches a new choice, not
+    an old one.
+  - **"+ New" is hidden** on a narrowed field. A new row matches no filter until the app links it
+    (an address to its airline), and only the app knows how; a hook for that can come with a need.
+  - **Re-narrowing live, by another field's value, is not built.** The filter's value would come
+    from that field, read again when it changes: the `<select>` reloaded, the picker's filter
+    rebuilt. The write check needs nothing new, since it runs on the posted values.
+- **A database refusal is a form error when it came from a form**
+  ([CRUD.md → When the database refuses a write](CRUD.md#when-the-database-refuses-a-write)).
+  `Engine` returns `Error::Conflict`, so code calling it can tell a constraint from a validator; the
+  form's write path turns it into the same `Outcome::Invalid` a validator gives, because a plain
+  `409` page lost what the operator had typed. Decisions:
+  - **The column comes from the driver.** SeaORM's `SqlErr` keeps only the message, and the message
+    is the database's prose. sqlx's `DatabaseError` gives the kind and the constraint on every
+    database; PostgreSQL's own error type adds the table and the column (a trigger's
+    `USING COLUMN`, or a unique key of one column, read from its detail by shape, since the words
+    are translated). So the crate compiles sqlx's PostgreSQL support always, named through SeaORM's
+    re-export so a SeaORM on another sqlx fails to build rather than never matching. A SQLite app
+    compiles 12 more small crates. It is not a feature (principle 3): a PostgreSQL app without it
+    would still build and would quietly put every message in the banner.
+  - **The words are the app's, per constraint** (`MetaModel::constraint_message`). The database's
+    message names tables and constraints, so the form never shows it, a trigger's included: to tell
+    a `RAISE` written for people from a built-in message would mean reading PostgreSQL's internals
+    (the error's `routine`). One way to give the words, on the model with the table's other rules.
+  - **Only a column of this entity's table goes under a field.** A refusal that names another table
+    (an N:M link, a trigger elsewhere) or no column goes in the banner, as does one naming a field
+    the form doesn't show.
 
 ## auth
 

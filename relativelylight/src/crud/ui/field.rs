@@ -155,7 +155,7 @@ impl<'a> RelationField<'a> {
         }
         let rel = widgets::Relations::new(&self.slug, headers);
         let widget: Widget =
-            widgets::relation(self.engine, &rel, &self.relation, &target, threshold, many, ids, None)
+            widgets::relation(self.engine, &rel, &self.relation, &target, threshold, many, ids, None, None)
                 .await?;
         let create = widgets::create_src(self.engine, &rel, &self.relation, &target, explicit).await;
         FieldTmpl {

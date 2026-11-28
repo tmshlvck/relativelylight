@@ -29,7 +29,7 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::Router;
-use model::{author, post, tag};
+use model::{author, post, publisher, tag};
 use relativelylight::authz::{Decision, Open, Operation};
 use relativelylight::crud::{
     Engine, Error, ListQuery, Crud, MetaModel, Picker, RelationField, Table, ViewState, CSS, JS,
@@ -54,6 +54,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut crud = Crud::new(db);
     crud.register(author_mm, Open);
     crud.register(post_mm, Open);
+    crud.register(MetaModel::new(publisher::Entity), Open); // `post.publisher`'s target
     crud.register(tag_mm, Open);
     let mut engine = crud.into_engine();
     // Where the picker is served — the `/_rl/pick` route below. Without it a relation past the

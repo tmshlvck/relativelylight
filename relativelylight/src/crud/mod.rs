@@ -71,6 +71,18 @@ mod option_label_tests;
 #[cfg(test)]
 mod picker_create_tests;
 
+/// A relation narrowed to the app's choices (`Form::choices`) over a real
+/// database: the select, the multi-select and the picker offer only the set, a current value
+/// outside it is kept, and a posted id outside it is refused under the field.
+#[cfg(test)]
+mod choices_tests;
+
+/// A write the database refuses (unique, foreign key, check, a trigger raising one) shown in the
+/// form — under the field it names, else in the banner — on SQLite, and on PostgreSQL when
+/// `RL_TEST_POSTGRES_URL` is set.
+#[cfg(test)]
+mod refusal_tests;
+
 mod ui;
 
 /// Tests for the rendered UI: render-time checks, field selection, gating, escaping, form decoding.
@@ -84,7 +96,8 @@ mod text;
 
 pub use csv_io::{export_csv, import_csv, ImportError, ImportReport};
 pub use engine::{
-    coerce, default_label, parse_date, parse_decimal, slugify, Accessor, BatchApplied, Cardinality, Column, Engine,
+    coerce, default_label, parse_date, parse_decimal, slugify, Accessor, BatchApplied, Cardinality, Column, Conflict,
+    ConflictKind, Engine,
     EntityMeta, Error, FieldDisplay, ListQuery, LogicalType, Page, Result, RowItem, ValidationErrors,
 };
 pub use fmt::{esc, esc_str, truncate, Fmt, FmtCtx, RowClass, RowCtx};

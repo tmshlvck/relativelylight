@@ -22,7 +22,7 @@ use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::Router;
-use model::{author, post, profile, tag, user};
+use model::{author, post, profile, publisher, tag, user};
 use relativelylight::auth::{self, Auth, GroupReadWrite, Identity, UserReadGroupWrite};
 use relativelylight::crud::{
     Engine, Crud, MetaModel, truncate, Admin, Outcome, Picker, ViewState, CSS, JS,
@@ -299,6 +299,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut crud = Crud::new(db.clone());
     crud.register(author_mm, gate.clone());
     crud.register(post_mm, gate.clone());
+    // A post's publishing house (`post.publisher`) points here, so it is registered too.
+    crud.register(MetaModel::new(publisher::Entity), gate.clone());
     crud.register(user_mm, gate.clone());
     crud.register(profile_mm, gate.clone());
     crud.register(tag_mm, gate.clone());

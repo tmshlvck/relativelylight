@@ -7,7 +7,7 @@ use super::state::{Mode, ViewState};
 use super::widgets::{self, FieldV, Opt, Widget};
 use super::{
     apply, authorize, banner, check_fields, check_initial, check_sort, check_widgets, csrf_token,
-    csv_header, in_view, is_filterable, range_kind, render_err, renders, Outcome, RangeKind,
+    csv_header, in_view, is_filterable, is_pinnable, range_kind, render_err, renders, Outcome, RangeKind,
     Surface, Writes,
 };
 use crate::authz::Operation;
@@ -695,6 +695,7 @@ impl<'a> Table<'a> {
             renders: &renders,
             query: self.list_query(&state, &cols, &Tz::from_headers(headers))?,
             pins: pins.clone(),
+            choices: &[],
             writes: self.writes(),
         };
         apply(&surface, &cols, headers, client_ip, posted, &state).await
@@ -1081,7 +1082,7 @@ impl<'a> Table<'a> {
             state,
             &tz,
             &widgets::Relations::new(&self.slug, headers),
-            &widgets::Presets { initial: &self.initial, sets: &pins.sets },
+            &widgets::Presets { initial: &self.initial, sets: &pins.sets, ..Default::default() },
         )
         .await?;
         let title = self.heading();
@@ -1186,11 +1187,18 @@ impl<'a> Table<'a> {
     fn applicable_filters(&self, cols: &[Column]) -> Result<Vec<FilterSpec>> {
         let mut out = Vec::new();
         for f in &self.filters {
+            if f.fixed.is_some() && is_filterable(cols, &f.name) && !is_pinnable(cols, &f.name) {
+                return Err(Error::BadRequest(format!(
+                    "crud({}): cannot pin '{}': a to-many relation can filter a table, not be \
+                     written into each row",
+                    self.slug, f.name
+                )));
+            }
             if is_filterable(cols, &f.name) {
                 out.push(f.clone());
             } else if !f.shared {
                 return Err(Error::BadRequest(format!(
-                    "crud({}): cannot filter by '{}': no such column or to-one relation",
+                    "crud({}): cannot filter by '{}': no such column or relation",
                     self.slug, f.name
                 )));
             }
@@ -1202,7 +1210,7 @@ impl<'a> Table<'a> {
     /// column it doesn't have is an error naming it, not a pin silently dropped.
     fn applicable_sets(&self, cols: &[Column]) -> Result<Vec<(String, Vec<String>)>> {
         for (name, _) in &self.sets {
-            if !is_filterable(cols, name) {
+            if !is_pinnable(cols, name) {
                 return Err(Error::BadRequest(format!(
                     "crud({}): cannot pin '{name}' to a set: no such column or to-one relation",
                     self.slug

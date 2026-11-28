@@ -5,6 +5,8 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i32,
+    /// Unique: a second tag by the same name is refused by the database, and the form says so.
+    #[sea_orm(unique)]
     pub name: String,
 }
 

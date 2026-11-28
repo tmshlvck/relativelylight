@@ -3,16 +3,18 @@
 
 pub mod entities {
     pub mod author;
+    pub mod author_publisher;
     pub mod event;
     pub mod post;
     pub mod post_tag;
     pub mod product;
     pub mod profile;
+    pub mod publisher;
     pub mod tag;
     pub mod user;
 }
 
-pub use entities::{author, event, post, post_tag, product, profile, tag, user};
+pub use entities::{author, author_publisher, event, post, post_tag, product, profile, publisher, tag, user};
 
 use sea_orm::{
     ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbErr,
@@ -48,7 +50,9 @@ pub async fn setup() -> Result<DatabaseConnection, DbErr> {
         .max_lifetime(FOREVER);
     let db = Database::connect(opt).await?;
     create_table(&db, author::Entity).await?;
-    create_table(&db, post::Entity).await?;
+    create_table(&db, publisher::Entity).await?;
+    create_table(&db, author_publisher::Entity).await?;
+    create_post_table(&db).await?;
     create_table(&db, user::Entity).await?;
     create_table(&db, profile::Entity).await?;
     create_table(&db, tag::Entity).await?;
@@ -57,6 +61,26 @@ pub async fn setup() -> Result<DatabaseConnection, DbErr> {
     create_table(&db, product::Entity).await?;
     seed(&db).await?;
     Ok(db)
+}
+
+/// The `post` table as its entity says, plus the rule a post's publishing house keeps: it is one
+/// its author works with. That is a **composite foreign key** onto the link table,
+/// `(author_id, publisher_id) → author_publisher`, which a `NULL` house skips. So every surface
+/// is held to it — the admin table's dialogs, a CSV import, `Engine` — where the forms' `choices`
+/// only keep the operator from picking a wrong one. It is `DEFERRABLE INITIALLY DEFERRED`, checked
+/// at commit, because saving an author's houses rewrites the links (delete, then insert) inside one
+/// transaction. SeaORM's entity can't say any of this, so it is added to the statement it builds.
+/// (On PostgreSQL the same clause works; there it could also be named, for
+/// `MetaModel::constraint_message` to find.)
+async fn create_post_table(db: &DatabaseConnection) -> Result<(), DbErr> {
+    let backend = db.get_database_backend();
+    let sql = backend.build(&Schema::new(backend).create_table_from_entity(post::Entity)).to_string();
+    let end = sql.rfind(')').expect("a CREATE TABLE statement ends with its column list");
+    let rule = ", FOREIGN KEY (\"author_id\", \"publisher_id\") \
+                REFERENCES \"author_publisher\" (\"author_id\", \"publisher_id\") \
+                DEFERRABLE INITIALLY DEFERRED";
+    db.execute_unprepared(&format!("{}{rule}{}", &sql[..end], &sql[end..])).await?;
+    Ok(())
 }
 
 async fn create_table<E: EntityTrait>(db: &DatabaseConnection, e: E) -> Result<(), DbErr> {
@@ -100,6 +124,24 @@ async fn seed(db: &DatabaseConnection) -> Result<(), DbErr> {
         }
         .insert(db)
         .await?;
+    }
+
+    // Four publishing houses, and which of them each named author works with. A post's house is one
+    // of its author's: the post's edit page offers only those (`Form::choices`). The guest authors
+    // work with none, so a post of theirs has no house to choose.
+    let publishers = ["Addison-Wesley", "O'Reilly", "No Starch Press", "Manning"];
+    for (i, name) in publishers.iter().enumerate() {
+        publisher::ActiveModel { id: Set(i as i32 + 1), name: Set((*name).into()) }.insert(db).await?;
+    }
+    // Ada: AW · Bjarne: AW, O'Reilly · Grace: O'Reilly, No Starch · Linus: No Starch ·
+    // Barbara: AW, Manning · Alan: O'Reilly, Manning
+    let works_with: [&[i32]; 6] = [&[1], &[1, 2], &[2, 3], &[3], &[1, 4], &[2, 4]];
+    for (a, houses) in works_with.iter().enumerate() {
+        for h in *houses {
+            author_publisher::ActiveModel { author_id: Set(a as i32 + 1), publisher_id: Set(*h) }
+                .insert(db)
+                .await?;
+        }
     }
 
     // 56 tags, past the default picker threshold (50) as well: a to-many in the picker, with the
@@ -156,6 +198,8 @@ async fn seed(db: &DatabaseConnection) -> Result<(), DbErr> {
                 }
             }),
             author_id: Set((i - 1) % authors.len() as i32 + 1),
+            // A published post has a house, its author's first; a draft has none yet.
+            publisher_id: Set((i % 4 != 0).then(|| works_with[(i as usize - 1) % authors.len()][0])),
         }
         .insert(db)
         .await?;

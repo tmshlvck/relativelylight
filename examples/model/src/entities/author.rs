@@ -24,4 +24,15 @@ impl Related<super::post::Entity> for Entity {
     }
 }
 
+// N:M: author <-> publisher via author_publisher
+impl Related<super::publisher::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::author_publisher::Relation::Publisher.def()
+    }
+
+    fn via() -> Option<RelationDef> {
+        Some(super::author_publisher::Relation::Author.def().rev())
+    }
+}
+
 impl ActiveModelBehavior for ActiveModel {}

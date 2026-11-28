@@ -124,7 +124,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let gate = Arc::new(UserReadWrite::new(&auth));
     let mut crud = Crud::new(db);
     crud.register(author, gate.clone());
-    crud.register(post, gate);
+    crud.register(post, gate.clone());
+    crud.register(MetaModel::new(model::publisher::Entity), gate); // `post.publisher`'s target
     // `auth`'s own tables, for the admin group only (reads included), configured by the library
     // (docs/AUTH.md §5j). An operator's edit to an account is a CRUD write like any other, so it
     // reaches the same audit sink.

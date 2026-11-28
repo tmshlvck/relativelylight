@@ -5,7 +5,7 @@ use super::decode::Posted;
 use super::state::ViewState;
 use super::widgets::{self, FieldV, Widget};
 use super::{
-    apply, authorize, banner, check_fields, check_initial, check_widgets, csrf_token, render_err,
+    apply, authorize, banner, check_choices, check_fields, check_initial, check_widgets, csrf_token, render_err,
     renders, Outcome, Surface, Writes,
 };
 use crate::authz::Operation;
@@ -67,6 +67,8 @@ pub struct Form<'a> {
     cancel_href: Option<String>,
     redirect: Option<String>,
     initial: Vec<(String, Value)>,
+    /// [`choices`](Form::choices): `(relation, filters on its target)`.
+    choices: Vec<(String, Vec<(String, String)>)>,
     /// Inside a [`Picker`](super::Picker)'s dialog: no card (the dialog is one).
     embedded: bool,
 }
@@ -90,6 +92,7 @@ impl<'a> Form<'a> {
             cancel_href: None,
             redirect: None,
             initial: Vec::new(),
+            choices: Vec::new(),
             embedded: false,
         }
     }
@@ -177,6 +180,45 @@ impl<'a> Form<'a> {
         self.initial.push((field, value.into()));
         self
     }
+    /// Offer only the target rows matching `filters` in the relation `relation`'s input, for this
+    /// request — the addresses of the airline the page is about, its aircraft. Each filter is
+    /// `(name, value)` on the **target**, exactly as `filter[name]=value` in a table's URL: a field,
+    /// a to-one relation by the target's id, or a to-many one (an N:M link table) by the rows it
+    /// links. Several are ANDed.
+    ///
+    /// It narrows every input the relation may become: the `<select>` (a multi-select for a
+    /// to-many) lists only the matching rows, and past the relation's `picker_threshold` the picker
+    /// opens with the same filters, so its list, search and pages hold only those. A row already
+    /// chosen outside them — the edited row's stored address, no longer the airline's — stays
+    /// chosen and is marked, so an unchanged save keeps it. "+ New" is not offered.
+    ///
+    /// The save is checked against the filters as well: a posted id outside them, other than the
+    /// one the row already holds, is refused under the field ("not one of the choices"). That is
+    /// the form's check, made on its `POST` with the filters [`submit`](Form::submit)'s `Form` was
+    /// built with — so build the same `Form` for both handlers. It is a convenience, not the rule
+    /// itself: a CSV import or a call to `Engine` passes no form.
+    ///
+    /// `relation` must be a writable relation the form shows, and each filter name something its
+    /// target can be filtered by; anything else is a render-time error naming it.
+    ///
+    /// ```ignore
+    /// // address.relate(&operator): `operator` is the N:M through the operator_address link table
+    /// Form::new(&engine, "work_order")
+    ///     .choices("customeraddress", [("operator", op_id)])
+    ///     .choices("aircraft", [("operator", op_id)])
+    /// ```
+    pub fn choices<I, K, V>(mut self, relation: impl Into<String>, filters: I) -> Self
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: Into<String>,
+        V: ToString,
+    {
+        let relation = relation.into();
+        let filters = filters.into_iter().map(|(k, v)| (k.into(), v.to_string())).collect();
+        self.choices.retain(|(n, _)| *n != relation);
+        self.choices.push((relation, filters));
+        self
+    }
     pub(crate) fn embedded(mut self) -> Self {
         self.embedded = true;
         self
@@ -202,6 +244,7 @@ impl<'a> Form<'a> {
         check_fields(&self.slug, &cols, &self.fields, &self.omit, &[], self.edit_id.is_none())?;
         let shown = |name: &str| renders(&self.fields, &self.omit, name);
         check_initial(&self.slug, &cols, &self.initial, &shown)?;
+        check_choices(self.engine, &self.slug, &cols, &self.choices, &shown)?;
         let tz = Tz::from_headers(headers);
         let row = match &self.edit_id {
             Some(id) => Some(self.engine.get(&self.slug, id).await?),
@@ -215,7 +258,7 @@ impl<'a> Form<'a> {
             state,
             &tz,
             &widgets::Relations::new(&self.slug, headers),
-            &widgets::Presets { initial: &self.initial, ..Default::default() },
+            &widgets::Presets { initial: &self.initial, choices: &self.choices, ..Default::default() },
         )
         .await?;
         FormTmpl {
@@ -274,6 +317,7 @@ impl<'a> Form<'a> {
             renders: &shown,
             query: ListQuery::default(),
             pins: Default::default(),
+            choices: &self.choices,
             // A form saves one row, the way it was built to. Its query is the whole table, so a posted
             // delete-all or import must not get this far either.
             writes: Writes {

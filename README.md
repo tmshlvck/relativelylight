@@ -45,7 +45,8 @@ URL, verified (and re-authenticated) before it's on.</sub></td>
   a create/edit `<dialog>`), `Form` for your own pages, and `Admin` composing many tables behind one
   side panel. Every view is a URL. A relation field can create its missing row in a dialog
   (nesting), without losing the form, and a relation's label opens the linked row (and its edit
-  form) in a dialog over the page.
+  form) in a dialog over the page. A form can offer only the rows the app chose, and a write the
+  database refuses comes back in the form, under the field it names.
 - **A typed `Engine`** per entity — list/get/create/update/delete, relations by name, validation.
   Publish your own JSON API over it if you need one.
 - **Auth**: sessions, login, TOTP 2FA with recovery codes, lockout, CSRF, OIDC SSO, API
@@ -145,7 +146,7 @@ Registered entities need a **single-column primary key**, **single-column to-one
 All run on port 3000, so run one at a time; the database ones use a seeded in-memory SQLite:
 
 ```bash
-cargo run -p crud-example            # Table/Form on your own pages, CSV, timezones, money (NUMERIC), the relation picker
+cargo run -p crud-example            # Table/Form on your own pages, CSV, timezones, money (NUMERIC), the relation picker, a choice that depends on another field
 cargo run -p relationfield-example   # the admin's relation input in a hand-written form
 cargo run -p adminpanel-example      # Admin behind login + 2FA (admin / password)
 cargo run -p auth-example            # an intranet-app skeleton: login (password, 2FA, passkey, SSO), dashboard, admin, profile (admin|alice / password)

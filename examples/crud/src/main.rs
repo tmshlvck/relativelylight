@@ -11,6 +11,11 @@
 //! a "+": the author you need doesn't exist yet, so create it in a dialog over the half-filled post
 //! and come back with it chosen.
 //!
+//! **A choice that depends on another field**: a post's publishing house must be one its author
+//! works with (`author_publisher`, N:M). `/post/new` creates the post without one and lands on its
+//! edit page, which offers only the author's houses (`Form::choices`) — create in two steps,
+//! because the second choice depends on the first.
+//!
 //! The shape to copy is the **two handlers per surface** at the bottom of this file: a `get` that
 //! renders a fragment into the app's shell, and a `post` that hands the body to the library and
 //! redirects. `examples/adminpanel` is the gated counterpart.
@@ -28,7 +33,7 @@ use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::Router;
-use model::{author, event, post, product, profile, tag, user};
+use model::{author, event, post, product, profile, publisher, tag, user};
 use relativelylight::authz::{Decision, Open, Operation};
 use relativelylight::crud::{
     Engine, Error, Result as CrudResult, Crud, MetaModel, esc, parse_decimal, truncate, FmtCtx, Form, Outcome,
@@ -80,6 +85,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Per relation: "+ New" is on app-wide (below), but a whole post is too much to write from a
     // tag's form, so a tag's `post` field offers only existing posts. (Its labels still link.)
     tag_mm.relation("post").create(false);
+    // Authors work with publishing houses, N:M through `author_publisher`. Declared on both sides:
+    // an author's form edits its houses, and a house's `author` is what `filter[author]=3` on the
+    // publisher table goes through — the filter the post's edit page narrows its house by.
+    let mut publisher_mm = MetaModel::new(publisher::Entity);
+    author_mm.relate(&publisher_mm);
+    publisher_mm.relate(&author_mm);
+    author_mm.relation("publisher").label = Some("Publishing houses".into());
+    publisher_mm.relation("author").label = Some("Authors".into());
 
     // Label authors "Name, Country". Declared as columns, so a post's `author` column sorts by them
     // (?sort=author) and the search box finds posts by them ("Czech").
@@ -145,6 +158,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("When it went live.".into());
     post_mm.relation("author").label = Some("Author".into());
     post_mm.relation("tag").label = Some("Tags".into());
+    post_mm.relation("publisher").label = Some("Publishing house".into());
 
     // Demo validators from `relativelylight::validate` — typed predicates wired via the
     // `validate_str` / `validate_int` sugar (see docs/DATAINPUT.md). The same predicates are callable
@@ -227,6 +241,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut crud = Crud::new(db);
     crud.register(author_mm, Open);
     crud.register(post_mm, Open);
+    crud.register(publisher_mm, Open);
     crud.register(user_mm, Open);
     crud.register(profile_mm, Open);
     crud.register(tag_mm, Open);
@@ -301,7 +316,9 @@ fn table<'a>(engine: &'a Engine, slug: &str) -> Table<'a> {
         // listing, so there is no View either.
         "author" => t.bulk_delete(false).detail(false).sort(author::Column::Name.as_str()),
         // Tags are added and removed, never renamed (a rename would retag every post at once), and
-        // not exported.
+        // not exported. A name is unique in the database (`#[sea_orm(unique)]`): adding "rust"
+        // again reopens the dialog with the name still typed and the refusal in its banner — SQLite
+        // names no column, so it can't go under the field as it would on PostgreSQL.
         "tag" => t.edit(false).export(false),
         // A calendar: events are created, moved and imported (TIME.md's CSV round trip), never
         // deleted. Listed in time order, and narrowed by a from/to pair of **dates in the zone the
@@ -616,7 +633,10 @@ async fn queue_write(
 fn new_form(engine: &Engine) -> Form<'_> {
     Form::new(engine, "post")
         .title("New post")
-        .description("The same form the admin table opens in a dialog — on a page of your own.")
+        .description(
+            "The same form the admin table opens in a dialog — on a page of your own. Step 1 of 2: \
+             the publishing house is chosen next, among the author's.",
+        )
         .fields([
             post::Column::Title.as_str(),
             post::Column::Body.as_str(),
@@ -670,12 +690,40 @@ async fn save_new_post(
     }
 }
 
-fn edit_form<'a>(engine: &'a Engine, id: &str) -> Form<'a> {
-    Form::new(engine, "post")
+/// Step 2 of a new post, and its edit page: the **publishing house is one its author works with**.
+/// The author is fixed here (shown in the description, not as an input), so `publisher` can be
+/// narrowed by it: `choices("publisher", [("author", id)])` is `filter[author]=<id>` on the
+/// publisher table, through the `author_publisher` link table. The `<select>` lists only those
+/// houses (past `picker_threshold` the picker would open with the same filter), a house the post
+/// has that the author no longer works with stays chosen and marked, and a crafted save naming
+/// another house is refused under the field — both handlers build this same form.
+///
+/// Why two steps: the choice depends on another field, and a form is narrowed when it renders. On
+/// `/post/new` the author isn't known until the operator picks one, so the house is left out there,
+/// and the create lands here. Only this page narrows: the `/post` table's dialogs are the generic
+/// admin and offer every house. The rule itself is the database's (a composite foreign key,
+/// `examples/model`), which every surface meets — a wrong pair from a dialog is refused there.
+async fn edit_form<'a>(engine: &'a Engine, id: &str) -> Form<'a> {
+    let form = Form::new(engine, "post")
         .edit(id)
         .title(format!("Edit post #{id}"))
+        .omit(["author"])
         .cancel("/post")
-        .saved_message("Saved.")
+        .saved_message("Saved.");
+    match author_of(engine, id).await {
+        Some((author, name)) => form
+            .description(format!("By {name}. The publishing house is one {name} works with."))
+            .choices("publisher", [("author", author)]),
+        None => form,
+    }
+}
+
+/// Post `id`'s author: its id and its label. (This example is ungated; an app with gates asks
+/// `Engine::decide` before reading through `Engine` itself.)
+async fn author_of(engine: &Engine, id: &str) -> Option<(String, String)> {
+    let post = engine.get("post", id).await.ok()?;
+    let author = post.get("author").filter(|a| !a.is_null())?;
+    Some((author["id"].to_string(), author["label"].as_str().unwrap_or_default().to_string()))
 }
 
 async fn edit_post(
@@ -685,7 +733,7 @@ async fn edit_post(
     Path(id): Path<String>,
 ) -> Response {
     let state = ViewState::from_uri(&uri);
-    let html = edit_form(&app.engine, &id).render_for(&headers, &state).await;
+    let html = edit_form(&app.engine, &id).await.render_for(&headers, &state).await;
     render(&app, "post", &headers, html, false)
 }
 
@@ -698,7 +746,7 @@ async fn save_post(
     body: Bytes,
 ) -> Response {
     let state = ViewState::from_uri(&uri);
-    let form = edit_form(&app.engine, &id);
+    let form = edit_form(&app.engine, &id).await;
     match form.submit(&headers, ip, &body, &state).await {
         Ok(Outcome::Done(to)) => Redirect::to(&to).into_response(),
         Ok(Outcome::Invalid(state)) => {
