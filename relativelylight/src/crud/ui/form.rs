@@ -329,12 +329,11 @@ impl<'a> Form<'a> {
             },
         };
         match apply(&surface, &cols, headers, client_ip, &posted, state).await? {
-            Outcome::Done(to) => Ok(Outcome::Done(match &self.redirect {
-                // `to` is `?…#row-{id}` — the id is what a redirect template wants.
-                Some(url) => url.replace("{id}", to.rsplit("#row-").next().unwrap_or_default()),
+            (Outcome::Done(_), key) => Ok(Outcome::Done(match &self.redirect {
+                Some(url) => crate::urlform::fill_id(url, key.as_deref().unwrap_or_default()),
                 None => "?saved=1".to_string(),
             })),
-            invalid => Ok(invalid),
+            (invalid, _) => Ok(invalid),
         }
     }
 }

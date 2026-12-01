@@ -1504,6 +1504,14 @@ async fn a_standalone_form_redirects_where_it_was_told_to() {
     };
     assert_eq!(to, "/post/99/edit", "with the new row's id filled in");
 
+    // A text key goes into the URL encoded, so `/`, `?`, `#` or a space can't reshape it.
+    let edit = Form::new(&e, "post").fields(["title", "slug"]).edit("a b/c?d#e").redirect("/post/{id}/edit");
+    let body = "_op=update&_id=a%20b%2Fc%3Fd%23e&title=t&slug=s";
+    let Outcome::Done(to) = edit.submit(&no_headers(), IP, body.as_bytes(), &list()).await.unwrap() else {
+        panic!("accepted")
+    };
+    assert_eq!(to, "/post/a%20b%2Fc%3Fd%23e/edit");
+
     // Without a redirect it comes back to itself and says so.
     let plain = Form::new(&e, "post").fields(["title", "slug"]);
     let Outcome::Done(to) = plain.submit(&no_headers(), IP, b"_op=create&title=t&slug=s", &list()).await.unwrap()

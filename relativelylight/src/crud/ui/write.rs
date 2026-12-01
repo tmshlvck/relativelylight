@@ -49,7 +49,7 @@ pub(crate) struct Writes {
 
 /// CSRF check → offered here? → gate → apply → audit → where to go next. One function for every
 /// write the UI does, which is why the negative cases only have to be tested once
-/// (`crud::gate_tests`).
+/// (`crud::gate_tests`). Beside the outcome, the key of the row a create or update saved.
 pub(crate) async fn apply(
     s: &Surface<'_>,
     cols: &[Column],
@@ -57,7 +57,7 @@ pub(crate) async fn apply(
     client_ip: IpAddr,
     posted: &Posted,
     state: &ViewState,
-) -> Result<Outcome> {
+) -> Result<(Outcome, Option<String>)> {
     let op = Op::of(posted)?;
     if !s.engine.csrf_ok(headers, posted.one("_csrf")) {
         return Err(Error::Csrf);
@@ -71,7 +71,7 @@ pub(crate) async fn apply(
     // The one error that isn't an error: re-render the dialog with the messages and the operator's
     // input still in it.
     let reject = |errors: ValidationErrors, mode: Mode| {
-        Ok(Outcome::Invalid(state.with_rejection(errors, posted.values(), mode)))
+        Ok((Outcome::Invalid(state.with_rejection(errors, posted.values(), mode)), None))
     };
     let applied = match &op {
         Op::Create | Op::Update => {
@@ -102,7 +102,7 @@ pub(crate) async fn apply(
             } else {
                 q.pk_in = posted.all("ids").iter().map(|s| s.to_string()).collect();
                 if q.pk_in.is_empty() {
-                    return Ok(Outcome::Done(format!("?{}", state.to_query())));
+                    return Ok((Outcome::Done(format!("?{}", state.to_query())), None));
                 }
             }
             let gone = s.engine.delete_where(s.slug, &q).await?;
@@ -137,7 +137,7 @@ pub(crate) async fn apply(
                 // fix a cell instead of re-picking a file they can no longer see.
                 let mut values = posted.values();
                 values.insert("csv".to_string(), vec![text]);
-                return Ok(Outcome::Invalid(state.with_rejection(errors, values, Mode::Import)));
+                return Ok((Outcome::Invalid(state.with_rejection(errors, values, Mode::Import)), None));
             }
             Applied {
                 done: Some(Done::Imported {
@@ -175,10 +175,10 @@ pub(crate) async fn apply(
     }
     // A saved row is still on the list; a deleted one isn't.
     let saved = applied.key.filter(|k| matches!(op, Op::Create | Op::Update) && !k.is_empty());
-    if let Some(key) = saved {
-        target.push_str(&format!("#row-{key}"));
+    if let Some(key) = &saved {
+        target.push_str(&format!("#row-{}", crate::urlform::encode_component(key)));
     }
-    Ok(Outcome::Done(target))
+    Ok((Outcome::Done(target), saved))
 }
 
 /// What a write did: for the observer, and for the redirect back to the list.

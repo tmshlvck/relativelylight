@@ -698,7 +698,7 @@ impl<'a> Table<'a> {
             choices: &[],
             writes: self.writes(),
         };
-        apply(&surface, &cols, headers, client_ip, posted, &state).await
+        apply(&surface, &cols, headers, client_ip, posted, &state).await.map(|(outcome, _)| outcome)
     }
 
     /// This view as CSV — the same rows, filters, sort and search, unpaginated, with datetimes in the

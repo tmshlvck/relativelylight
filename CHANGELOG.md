@@ -85,6 +85,12 @@ is easy to miss in a diff.
   offer every house; the rule itself is the database's, a composite foreign key
   `(author_id, publisher_id) → author_publisher`, which refuses a wrong pair from any surface.
 
+### Fixed
+
+- **`Form::redirect` percent-encodes the saved row's key** into `{id}`, as every other URL the
+  crate builds does. A text primary key holding `/`, `?`, `#` or a space produced a wrong URL. The
+  `#row-…` anchor a table's write returns to is encoded the same way.
+
 ## [0.5.0] — 2026-11-22
 
 ### Changed (breaking)
