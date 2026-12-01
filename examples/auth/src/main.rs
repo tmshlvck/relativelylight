@@ -179,12 +179,12 @@ from this site. Reload the page and try again.</div>
         usernames: auth.username_lockout(),
         ips: auth.ip_lockout(),
     };
-    // The app's own **unsafe** routes, behind `csrf::enforce` — the layer form of the check, so the
-    // handler doesn't call `Csrf::verify` itself. It takes the *same* `auth.csrf()` handle the library's
-    // forms use, so one cookie serves both, and it accepts either the `X-CSRF-Token` header (a `fetch`
-    // client) or the `_csrf` field of a form post. Kept in its own Router so the layer guards exactly
-    // these routes: it refuses every unsafe request without a token, which is not what you want in front
-    // of, say, `/api/whoami`.
+    // The app's own **state-changing** routes, behind `csrf::enforce` — the layer form of the check, so
+    // the handler doesn't call `Csrf::verify` itself. It takes the *same* `auth.csrf()` handle the
+    // library's forms use, so one cookie serves both, and it accepts either the `X-CSRF-Token` header (a
+    // `fetch` client) or the `_csrf` field of a form post. Kept in its own Router so the layer guards
+    // exactly these routes: it refuses every state-changing request without a token, which is not what
+    // you want in front of, say, `/api/whoami`.
     let guarded = Router::new()
         // An app-owned **sensitive** action: CSRF-checked by the layer, then identity-checked by
         // `Auth::reauthenticate_with` inside the handler (see `rotate_webhook_secret`).

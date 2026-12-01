@@ -1,9 +1,9 @@
-//! `relativelylight::csrf` — CSRF protection for **cookie-authenticated unsafe requests**
+//! `relativelylight::csrf` — CSRF protection for **cookie-authenticated state-changing requests**
 //! (POST/PATCH/PUT/DELETE), as a **double-submit token** (always compiled). See
 //! `docs/AUTH.md` §7.
 //!
 //! A random token lives in a cookie that JavaScript *can* read (deliberately **not** `HttpOnly` — it
-//! is not a credential), and an unsafe request must echo it back, either in the
+//! is not a credential), and a state-changing request must echo it back, either in the
 //! [`X-CSRF-Token`](crate::csrf::HEADER) header or in a [`_csrf`](crate::csrf::FIELD) form field. The server only checks that
 //! the two match ([`Csrf::verify`](crate::csrf::Csrf::verify)) — no server-side state, nothing to expire, and any first-party
 //! client can satisfy it (read your own cookie, echo it). A cross-site attacker cannot: the same-origin
@@ -181,12 +181,12 @@ impl Csrf {
         Cookie::build(self.cookie.clone()).path("/").build()
     }
 
-    /// Whether this unsafe request passes the double-submit check: the token in the cookie must equal
-    /// the one presented in `form_token` (the [`_csrf`](FIELD) field, if the caller parsed a form) or
-    /// the [`X-CSRF-Token`](HEADER) header. A request with an `Authorization` header is **exempt**
+    /// Whether this state-changing request passes the double-submit check: the token in the cookie must
+    /// equal the one presented in `form_token` (the [`_csrf`](FIELD) field, if the caller parsed a form)
+    /// or the [`X-CSRF-Token`](HEADER) header. A request with an `Authorization` header is **exempt**
     /// (not cookie-authenticated). No cookie, no presented token, or a mismatch → `false`.
     ///
-    /// Call it only for unsafe methods; GET/HEAD need no token.
+    /// Call it only for state-changing methods; GET/HEAD need no token.
     pub fn verify(&self, headers: &HeaderMap, form_token: Option<&str>) -> bool {
         if headers.contains_key(http::header::AUTHORIZATION) {
             return true; // Bearer/API credential: nothing ambient to abuse
@@ -268,8 +268,8 @@ impl Csrf {
 }
 
 /// The largest form body [`enforce`] will buffer to look for a `_csrf` field. Generous for a form, small
-/// enough that the layer can't be used to make a server hold arbitrary memory; a bigger unsafe request
-/// (a file upload) must carry the token in the [`HEADER`] instead.
+/// enough that the layer can't be used to make a server hold arbitrary memory; a bigger state-changing
+/// request (a file upload) must carry the token in the [`HEADER`] instead.
 const MAX_BUFFERED_FORM: usize = 64 * 1024;
 
 /// How much of a **multipart** body [`enforce`] will hold to find the token in. 16 MiB: enough for
@@ -277,8 +277,8 @@ const MAX_BUFFERED_FORM: usize = 64 * 1024;
 /// to make the process hold an arbitrary amount of memory. [`Csrf::max_upload`] changes it.
 const MAX_BUFFERED_UPLOAD: usize = 16 * 1024 * 1024;
 
-/// Middleware that enforces the double-submit token on **your own** unsafe routes, so each handler
-/// doesn't have to call [`Csrf::verify`] itself. Wire it with axum's `from_fn_with_state`:
+/// Middleware that enforces the double-submit token on **your own** state-changing routes, so each
+/// handler doesn't have to call [`Csrf::verify`] itself. Wire it with axum's `from_fn_with_state`:
 ///
 /// ```ignore
 /// use axum::middleware::from_fn_with_state;

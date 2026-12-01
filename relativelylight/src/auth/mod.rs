@@ -3072,9 +3072,9 @@ fn lockout_message(retry_after: i64) -> String {
     }
 }
 
-/// The response to an unsafe request whose CSRF token is missing or wrong: a bare `403` page. It is
-/// deliberately shell-less and static — we don't know that the caller is who they claim, so we render
-/// nothing about them and set no cookies. A user who hit it with a stale tab just reloads.
+/// The response to a state-changing request whose CSRF token is missing or wrong: a bare `403` page.
+/// It is deliberately shell-less and static — we don't know that the caller is who they claim, so we
+/// render nothing about them and set no cookies. A user who hit it with a stale tab just reloads.
 fn csrf_rejected(inner: &Inner, req: &Parts) -> Response {
     // The app's page when it set one (`Auth::csrf_rejection`), else the built-in below.
     if let Some(render) = &inner.csrf_reject {

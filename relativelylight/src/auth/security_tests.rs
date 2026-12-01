@@ -2121,8 +2121,8 @@ async fn sign_out_other_sessions_keeps_the_caller_and_needs_a_csrf_token() {
     assert!(page.body.contains("/profile/sessions/revoke"), "the profile page must offer it");
     assert!(page.body.contains("Sign out other sessions"), "with a label: {}", page.body);
 
-    // Unsafe route, so it is CSRF-checked like every other one — a cross-site post must not be able to
-    // sign someone out of their devices.
+    // A state-changing route, so it is CSRF-checked like every other one — a cross-site post must not
+    // be able to sign someone out of their devices.
     let res = fx.post_raw("/profile/sessions/revoke", "", Some(&fx.cookie(&mine))).await;
     assert_eq!(res.status, StatusCode::FORBIDDEN, "no token, no revocation");
     assert!(fx.session_row(&elsewhere).await.is_some(), "and nothing was deleted");
@@ -3125,9 +3125,9 @@ async fn a_limit_of_zero_switches_a_counter_off_and_prune_clears_expired_rows() 
 
 // ===================== CSRF (double-submit token) =====================
 
-/// Every unsafe route `auth::routes()` serves, with a body that would otherwise succeed or at least
-/// get past extraction. Used to sweep the CSRF failure modes.
-fn unsafe_routes(other_id: i32) -> Vec<(String, String)> {
+/// Every state-changing route `auth::routes()` serves, with a body that would otherwise succeed or at
+/// least get past extraction. Used to sweep the CSRF failure modes.
+fn state_changing_routes(other_id: i32) -> Vec<(String, String)> {
     vec![
         ("/login".into(), form(&[("username", "alice"), ("password", PW)])),
         ("/login/totp".into(), form(&[("code", "000000")])),
@@ -3148,7 +3148,7 @@ fn unsafe_routes(other_id: i32) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
-async fn every_unsafe_auth_route_rejects_a_missing_or_mismatched_token() {
+async fn every_state_changing_auth_route_rejects_a_missing_or_mismatched_token() {
     let fx = Fx::new().await;
     fx.user("alice").await;
     let victim = fx.user("victim").await;
@@ -3160,7 +3160,7 @@ async fn every_unsafe_auth_route_rejects_a_missing_or_mismatched_token() {
     let cookie_name = fx.auth.csrf().cookie().to_string();
     let other = "b".repeat(64);
 
-    for (path, body) in unsafe_routes(victim) {
+    for (path, body) in state_changing_routes(victim) {
         // Each of these is a request a cross-site attacker could actually make.
         let cases = [
             ("no token at all", body.clone(), session.clone()),

@@ -1197,16 +1197,17 @@ of yours that calls `Engine` directly must call `Engine::decide` first.
 
 ## 7. CSRF (double-submit token)
 
-Cookie-authenticated **unsafe** requests (POST/PATCH/PUT/DELETE) must carry a CSRF token, checked
-against a cookie-bound value (double-submit). Defense-in-depth on top of `SameSite=Strict`. The module
-is `relativelylight::csrf` (always on); the type is `Csrf`.
+Cookie-authenticated **state-changing** requests (POST/PATCH/PUT/DELETE — the methods HTTP calls
+*unsafe*) must carry a CSRF token, checked against a cookie-bound value (double-submit).
+Defense-in-depth on top of `SameSite=Strict`. The module is `relativelylight::csrf` (always on); the
+type is `Csrf`.
 
 **The token.** 256 random bits (hex) in the `rl_csrf` cookie (name configurable) — `SameSite=Strict`,
 `Path=/`, `Secure` unless told otherwise, lifetime matching the session TTL, and deliberately **not
 `HttpOnly`**: the admin UI's JS must read it, and the token grants nothing on its own
 ([why](AUTH-SECURITY.md#csrf)).
 
-An unsafe request presents it in either:
+A state-changing request presents it in either:
 - the **`_csrf` form field** — MPA `<form>` posts (every fragment `auth` renders embeds the hidden
   input), or
 - the **`X-CSRF-Token` header** — for `fetch`/XHR clients of your own.
@@ -1217,7 +1218,7 @@ An unsafe request presents it in either:
 |---|---|---|
 | `Auth::routes()` — `/login`, `/login/totp`, `/profile*` | **always on** | `403` + a bare "Security check failed" page |
 | the `crud` admin UI's writes | **opt-in**: `engine.csrf(auth.csrf())` | `403`, before the gate or the database |
-| your own unsafe routes | **`csrf::enforce`** as a layer (it reads a multipart body too, below) | the shared page (see below) |
+| your own state-changing routes | **`csrf::enforce`** as a layer (it reads a multipart body too, below) | the shared page (see below) |
 
 On the auth routes the check runs **first** — before the password comparison, before any DB work.
 Same in the engine: the CSRF check precedes the gate ([why](AUTH-SECURITY.md#csrf)). Safe methods
@@ -1240,9 +1241,9 @@ let guarded = Router::new()
 ```
 
 Pass the **same** `auth.csrf()` handle, or the cookie names won't agree. Keep it on a `Router` holding
-only the routes you want guarded — it refuses *every* unsafe request that arrives without a token, which
-is the point, and so does not belong in front of an endpoint meant for non-browser clients (those are
-exempt anyway, being `Authorization`-bearing).
+only the routes you want guarded — it refuses *every* state-changing request that arrives without a
+token, which is the point, and so does not belong in front of an endpoint meant for non-browser clients
+(those are exempt anyway, being `Authorization`-bearing).
 
 It checks, in order: safe methods pass; `Authorization`-bearing requests pass; the `X-CSRF-Token` header;
 and failing that, the `_csrf` field of the body — an `application/x-www-form-urlencoded` body **under
