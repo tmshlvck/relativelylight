@@ -71,17 +71,14 @@ Usage lives in the guides; open work is in [TODO.md](TODO.md).
 ## crud
 
 - **One flat public surface.** Everything an app names is at `crud::` (`Crud`, `MetaModel`, `Table`,
-  `Engine`, `Accessor`, `esc`, …); the submodules are private. The paths used to follow the layers
-  (`crud::seaorm`, `crud::engine`, `crud::ui`, `crud::fmt`, `crud::csv_io`), so an app imported
-  from four of them to set up one admin, `seaorm` named a backend that has no alternative, and the
-  docs drifted between two spellings of one item (`esc` was in `crud::ui`, then `crud::fmt`). The
-  module grew to the shape it will keep, about 60 names, which one list holds. Inside, `seaorm`
+  `Engine`, `Accessor`, `esc`, …); the submodules are private. Paths that followed the layers would
+  make an app import from several modules to set up one admin, name a backend that has no
+  alternative, and let an item be spelt two ways. About 60 names fit one list. Inside, `seaorm`
   (introspection, queries, `MetaModel`) is apart from `meta` (the field and relation settings, no
   SeaORM) and `registry` (`Crud`).
 - **`Crud` registers, `Engine` holds the settings.** CSRF, the audit sink and the picker defaults
-  are set on the `Engine`, once, after `Crud::into_engine()`. `Crud` used to forward each one to an
-  `Engine::set_*` twin; a bare `Engine` over an app's own `Accessor` needs the settings too, so they
-  live there alone.
+  are set on the `Engine`, once, after `Crud::into_engine()`. A bare `Engine` over an app's own
+  `Accessor` needs the settings too, so they live there alone, with no forwarding twin on `Crud`.
 - **`Accessor` stays public.** An app may want its own UI or JSON API over `Engine`, or a backend
   of its own; the trait names no ORM types.
 - **Introspection first, configuration as a layer.** Every column, key and to-one relation comes from
@@ -116,8 +113,8 @@ Usage lives in the guides; open work is in [TODO.md](TODO.md).
   that would mean a second entity per table, its fields mapped to the first, and a view that drifts
   when the table gains a column. An app that wants the SQL in a migration writes a view and reads it
   from the label (`(SELECT label FROM license_label v WHERE v.id = {self}.id)`). Several columns
-  are written in SQL too (`label_columns` was removed in 0.6): a second way to say
-  `a || ' ' || b`, with its own sort and its own Rust join, wasn't worth a separator argument.
+  are written in SQL too: a second way to say `a || ' ' || b`, with its own sort and its own Rust
+  join, isn't worth a separator argument.
 - **Search matches what is printed**, in one query: an `OR` of a substring branch per field, and a
   subquery per relation on its label in SQL (hence labels declared in SQL). Subqueries,
   not joins, so no row repeats and "delete all matching" stays a plain `DELETE … WHERE`. Instants
@@ -148,16 +145,13 @@ Usage lives in the guides; open work is in [TODO.md](TODO.md).
     the whole window instead of the iframe. A picker-specific formatter waits for a need.
 - **A relation's picker threshold is the relation's**: `MetaRelation::picker_threshold(n)`, with a
   crate-wide default beside `picker_path` (50). It decides only how a relation's input renders in
-  a form, so it was never the table's to set. Three builders (`Table`, `Form`, `RelationField`)
-  each carried a copy that could disagree, for example between a `Form` and the same entity's
-  edit dialog.
+  a form, so it is not a screen's to set: a copy on `Table`, `Form` and `RelationField` could
+  disagree between a `Form` and the same entity's edit dialog.
 - **What holds for every row of an entity is the entity's model**: its rows' own page
   (`MetaModel::view_path`), whether "+ New" creates it (`picker_create`), the fields that form shows
   (`picker_create_fields`) and a row's CSS class (`row_class`), reported to the UI as `EntityMeta`
-  (`Accessor::meta`). Each sat elsewhere and was said twice or keyed by slug: a row's page was
-  `Table::detail_href` for View and `Crud::view_path(slug, …)` for a relation's link, two settings
-  for one fact that could disagree; the "+ New" exception list and the create form's fields were
-  slug lists on `Crud` and `Picker`, where a misspelt slug did nothing. The rule for a setting:
+  (`Accessor::meta`). Set on a screen, each would be said twice (a row's page for a table's View
+  and for a relation's link) or keyed by slug, where a misspelt slug does nothing. The rule for a setting:
   if it describes the data it belongs on the model, and if it describes one screen (`columns`,
   `fields`, the filters and pins, `initial`) it stays on that screen. Precedence for "+ New" is
   relation, then target, then app.
@@ -179,10 +173,8 @@ Usage lives in the guides; open work is in [TODO.md](TODO.md).
   time plus a zone name, and its occurrences are instants; no storage type answers it, so none is
   bent to.
 - **An exact decimal is text from the input to the bind** ([CRUD.md → Money](CRUD.md#money)). A
-  `NUMERIC` column holds money, and money mustn't pass through a binary float. The crate used to
-  read one as a `Float`, which bound an `f64`: that rounded a price on its way in, and a
-  `rust_decimal::Decimal` field refused the value outright, so no money field could be saved. It
-  is now `LogicalType::Decimal`. The typed text is parsed once, strictly (one decimal point and no
+  `NUMERIC` column holds money, and money mustn't pass through a binary float, so it is
+  `LogicalType::Decimal`, not a `Float`. The typed text is parsed once, strictly (one decimal point and no
   separators, since a comma is a different number in different countries), and bound as a
   `Decimal`. In JSON it is a string (`rust_decimal`'s own serde form), because a JSON number is
   an `f64` to `serde_json` and to most other readers. The column's scale is checked by the crate,
@@ -260,10 +252,9 @@ Usage lives in the guides; open work is in [TODO.md](TODO.md).
   inserting `RealIp`; there is no hook.
 - **Sensitive changes re-authenticate per request**, with no grace window to inherit.
 - **An API key is its owner.** It stores no scope: the resolver returns the owner's identity with
-  the groups read on that request, so narrower access means an account of its own. Keys were first
-  left to the apps as product policy. They moved here when two apps (teleddns, CLIMB) had settled on
-  the same policy and the same table, and both had to wire the resolver to this crate's lockout
-  counters by hand. Since a key names no account, the address counter is the brake.
+  the groups read on that request, so narrower access means an account of its own. Keys are here,
+  not left to the apps, because apps settled on the same policy and table, and the resolver has to
+  use this crate's lockout counters. Since a key names no account, the address counter is the brake.
 - **A key never opens the UI.** `identify` reads only the session cookie, and keys have their own
   entry point, `identify_key`, which the app calls on the routes that take one. The crate doesn't
   read the header itself: where the credential arrives is the app's choice.

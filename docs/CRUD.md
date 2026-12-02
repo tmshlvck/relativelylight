@@ -721,7 +721,7 @@ with `db_type = "String(..)"` reports a string column and needs [`options_from`]
 
 | Backend | `db_type = "Enum"` | Pick it when |
 |---|---|---|
-| SQLite | a text column, as before — there is no enum type, and sea-query adds no cast | always: it is free |
+| SQLite | a text column — there is no enum type, and sea-query adds no cast | always: it is free |
 | Postgres | a **real enum type**: every value is cast to it (`CAST($1 AS post_status)`), so the type must exist (`CREATE TYPE … AS ENUM`) — over a `TEXT` column the write fails with *type does not exist* | you want the database to enforce the set, and accept a migration (`ALTER TYPE … ADD VALUE`) for each new variant |
 | MySQL | no cast, so it works over a `VARCHAR` column too; a table SeaORM creates gets `ENUM(…)`, altered for each new variant | always over a text column; for an `ENUM(…)` column, as Postgres |
 
@@ -1062,7 +1062,7 @@ linked row and its Edit). That means:
   discards. Cancel and ✕ always close at once. A select's open list, a date picker or autofill take
   their own Esc first and close only themselves.
 
-Without the script, the dialogs work as before: displayed, closed by ✕ or Cancel.
+Without the script, the dialogs are displayed and closed by ✕ or Cancel.
 
 **If it conflicts with your page**, for example your own Esc handler or a Bootstrap JS modal that
 should stay on top, mark an ancestor of the table `data-rl-modal="off"`. Its dialogs then stay as
@@ -1585,7 +1585,7 @@ like `field`.
 
 - Each dialog saves its row when its form is saved. Abandon the work order after creating the
   airline, and the airline stays: it is a real row, just not linked to anything yet.
-- It needs the script. Without it "+ New" stays hidden and the field works as before.
+- It needs the script. Without it "+ New" stays hidden and the field works as an ordinary picker.
 - The picker's bare shell needs nothing new. The window that opened the first dialog drives every
   page loaded into the dialogs, so those pages need no script of their own.
 
@@ -1625,7 +1625,7 @@ How it works, on the picker route again:
 **What it refuses.**
 
 - A link is drawn only when the caller may **read** the target, by its own gate; otherwise the
-  label is text, as before. The page answers `401`/`403` the same way.
+  label is plain text. The page answers `401`/`403` the same way.
 - **Edit** is offered only to who may **update** the target, and the form and its `POST` are
   refused otherwise.
 - The edit form only ever updates **the row its URL names**: a posted create, delete, or `_id` of
