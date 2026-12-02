@@ -944,12 +944,17 @@ impl Inner {
 
     /// What `user`'s confirm-it's-you blocks can offer, on a page about to be rendered for `who` (the
     /// confirming caller): their factors, a fresh passkey challenge when they have a passkey and
-    /// passkeys are on, and for an SSO account its provider's confirmation.
-    async fn reauth_view(&self, user: &user::Model, who: &Identity) -> ReauthView {
+    /// passkeys are on, and for an SSO account its provider's confirmation. `back` is the page the
+    /// confirmation returns to; this module's pages name it, since one rendered in answer to a refused
+    /// `POST` sits at a URL a `GET` can't load. `None` returns to the `Referer`.
+    async fn reauth_view(&self, user: &user::Model, who: &Identity, back: Option<&str>) -> ReauthView {
         let sso = match self.sso_confirm_route(user) {
             Some(r) => Some(pages::SsoConfirmView {
                 label: r.label.clone(),
-                url: r.url.clone(),
+                url: match back {
+                    Some(b) => format!("{}?back={}", r.url, crate::urlform::encode_component(b)),
+                    None => r.url.clone(),
+                },
                 confirmed: self.sso_confirmed(who).await,
             }),
             None => None,
@@ -1782,11 +1787,11 @@ impl Auth {
     /// passkey (with a fresh challenge, and the script that runs it). Only the factors the account has
     /// are offered; `hint` is the sentence above them. Put it inside the `<form>` whose handler calls
     /// [`reauthenticate_with`](Auth::reauthenticate_with). For an SSO account it is a link to confirm at
-    /// the provider, which returns to this page (by its `Referer`), or the word that the session holds a
-    /// confirmation. Empty for an account with no factor at all.
+    /// the provider, which returns to this page (by its `Referer`, so render it from a page a `GET`
+    /// loads), or the word that the session holds a confirmation. Empty for an account with no factor at all.
     pub async fn reauth_fields(&self, who: &Identity, hint: &str) -> String {
         let reauth = match target_user(&self.inner, &who.id).await {
-            Some(user) => self.inner.reauth_view(&user, who).await,
+            Some(user) => self.inner.reauth_view(&user, who, None).await,
             None => ReauthView::none(),
         };
         reauth_fields_html(&reauth, hint)
@@ -2574,7 +2579,7 @@ async fn manager_page(
         has_password: target.has_password_hash(),
         passkeys: passkey::count(&inner.db, target.id).await,
     };
-    let reauth = inner.reauth_view(manager, who).await;
+    let reauth = inner.reauth_view(manager, who, Some(&format!("{PROFILE_PATH}/{id}"))).await;
     inner.page(who, &reset_form_html(&t, &reauth, error, success, csrf), req)
 }
 
@@ -2913,7 +2918,7 @@ async fn profile_fragment(
 ) -> String {
     let totp_on = user.has_totp();
     // One view per render: every confirm-it's-you block on the page shares its passkey challenge.
-    let reauth = inner.reauth_view(user, who).await;
+    let reauth = inner.reauth_view(user, who, Some(PROFILE_PATH)).await;
     let left = match totp_on {
         true => Some(recovery::remaining(&inner.db, user.id).await),
         false => None,
@@ -3012,7 +3017,7 @@ async fn render_totp_setup(
     let Some(prov) = totp::provisioning(&inner.totp_issuer, &who.username, secret) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "could not build QR code").into_response();
     };
-    let reauth = inner.reauth_view(user, who).await;
+    let reauth = inner.reauth_view(user, who, Some("/profile/totp")).await;
     let frag = totp_setup_html(&prov, &reauth, error, csrf);
     inner.page(who, &frag, req).into_response()
 }

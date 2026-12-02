@@ -178,6 +178,10 @@ is easy to miss in a diff.
 
 ### Fixed
 
+- **An SSO confirmation returns to a page that loads.** After a refused submit on `/profile` (an
+  API key without confirming first), "Confirm with …" came back to that submit's URL, which answers
+  only `POST`: a `405`. `auth`'s pages now name the page to return to in the link (`?back=`), ahead
+  of the `Referer`; only a path of this site is followed.
 - **`Form::redirect` percent-encodes the saved row's key** into `{id}`, as every other URL the
   crate builds does. A text primary key holding `/`, `?`, `#` or a space produced a wrong URL. The
   `#row-…` anchor a table's write returns to is encoded the same way.

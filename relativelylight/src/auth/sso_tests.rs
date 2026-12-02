@@ -860,6 +860,17 @@ impl Fx {
         self.send(req.body(Body::empty()).unwrap()).await
     }
 
+    /// `GET /sso/{p}/reauth?back=…` from the page `referer`, on the session `token`.
+    async fn begin_reauth_back(&self, token: &str, back: &str, referer: &str) -> Resp {
+        let uri = format!("/sso/{PROVIDER}/reauth?back={}", crate::urlform::encode_component(back));
+        let req = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header(header::COOKIE, self.cookie(token))
+            .header(header::REFERER, referer);
+        self.send(req.body(Body::empty()).unwrap()).await
+    }
+
     /// The provider's answer to a begun confirmation, minted from `recipe`. The callback carries the
     /// transaction cookie **only**: the provider's redirect is a cross-site navigation, which a
     /// `SameSite=Strict` session cookie isn't sent on.
@@ -917,6 +928,28 @@ async fn an_sso_account_confirms_at_its_provider_once_per_action() {
     let err = fx.auth.reauthenticate_with(&who, &nothing()).await.unwrap_err();
     assert!(err.contains("Confirm with Test IdP first"), "{err}");
     assert_eq!(fx.reauth_until(&token).await, None);
+}
+
+/// A profile page rendered in answer to a refused `POST` sits at that post's URL, which a `GET` can't
+/// load: its confirm link names the page to come back to, and that wins over the `Referer`.
+#[tokio::test]
+async fn a_confirmation_returns_to_the_page_its_link_names() {
+    let fx = Fx::new(true).await;
+    let token = fx.sso_session("staff-alice").await;
+    // The 2FA enrolment page asks an SSO account to confirm, and is re-rendered by a refused enrolment.
+    let page = fx.get("/profile/totp", Some(&fx.cookie(&token))).await;
+    let link = format!(r#"href="/sso/{PROVIDER}/reauth?back=%2Fprofile%2Ftotp""#);
+    assert!(page.body.contains(&link), "the page names itself: {}", page.body);
+
+    let begun = fx.begin_reauth_back(&token, "/profile", "http://localhost/profile/api-keys").await;
+    let res = fx.finish_reauth(&begun, Recipe::valid("staff-alice")).await;
+    assert_eq!(res.continues_to().as_deref(), Some("/profile"), "not the POST-only page: {}", res.body);
+
+    // Only a path of this site: another `back` falls to the `Referer`, as without one (the control).
+    let begun = fx.begin_reauth_back(&token, "https://evil.example/", "http://localhost/settings").await;
+    assert_eq!(begun.txn().unwrap()["reauth"]["back"], "/settings");
+    let begun = fx.begin_reauth_back(&token, "//evil.example/", "http://localhost/settings").await;
+    assert_eq!(begun.txn().unwrap()["reauth"]["back"], "/settings");
 }
 
 #[tokio::test]

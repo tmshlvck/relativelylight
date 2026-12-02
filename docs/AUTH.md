@@ -672,7 +672,10 @@ factor; a re-enrolment can use either.
 
 **An SSO account confirms at its provider** ([why](AUTH-SECURITY.md#re-authentication)). Its
 confirm block offers **Confirm with Google** (beside a TOTP or passkey it has added): a round trip to
-the provider and back to the page, after which one action in the next five minutes passes. It needs
+the provider and back to the page, after which one action in the next five minutes passes. This
+module's pages name the page in the link (`?back=/profile`), since one shown after a refused `POST`
+sits at a URL a `GET` can't load; `Auth::reauth_fields` on a page of yours returns by its `Referer`,
+so render it from a page a `GET` loads. It needs
 `Sso::routes()` mounted (`GET {base}/{key}/reauth`, §5b), or the account is refused. The round trip
 back as the same account is the confirmation; `SsoProvider::reauth_max_age(secs)` also requires a
 sign-in at most `secs` old, for providers that re-prompt (§5b).

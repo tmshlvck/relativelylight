@@ -382,12 +382,15 @@ async fn login(State(sso): State<Arc<Sso>>, Path(provider): Path<String>, jar: C
     authorize(&sso, p, jar, None).await
 }
 
-/// `GET {base}/{provider}/reauth` — an SSO account **confirming it's you** (`docs/AUTH.md` §5h): to the
-/// provider and back to the `Referer`'s page. It needs the session, a restricted one too (adding a
-/// first factor is re-authenticated), whose `SameSite` cookie keeps other sites from starting one.
+/// `GET {base}/{provider}/reauth[?back=/path]` — an SSO account **confirming it's you**
+/// (`docs/AUTH.md` §5h): to the provider and back to `back`, else the `Referer`'s page, else the
+/// profile. `auth`'s pages name `back`: one rendered in answer to a refused `POST` sits at that
+/// post's URL, which a `GET` can't load. It needs the session, a restricted one too (adding a first
+/// factor is re-authenticated), whose `SameSite` cookie keeps other sites from starting one.
 async fn reauth(
     State(sso): State<Arc<Sso>>,
     Path(provider): Path<String>,
+    Query(q): Query<ReauthQuery>,
     headers: HeaderMap,
     jar: CookieJar,
 ) -> Response {
@@ -404,12 +407,17 @@ async fn reauth(
     let Some(super::SessionRef(token)) = &who.session else {
         return Redirect::to(super::LOGIN_PATH).into_response();
     };
-    let back = headers
-        .get(axum::http::header::REFERER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|r| r.parse::<axum::http::Uri>().ok())
-        .and_then(|u| u.path_and_query().map(|pq| pq.as_str().to_string()))
+    let referer = || {
+        headers
+            .get(axum::http::header::REFERER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|r| r.parse::<axum::http::Uri>().ok())
+            .and_then(|u| u.path_and_query().map(|pq| pq.as_str().to_string()))
+    };
+    let back = q
+        .back
         .filter(|b| is_local_path(b))
+        .or_else(|| referer().filter(|b| is_local_path(b)))
         .unwrap_or_else(|| super::PROFILE_PATH.to_string());
     let txn = ReauthTxn { session: super::sha256_hex(token), back };
     authorize(&sso, p, jar, Some(txn)).await
@@ -784,6 +792,12 @@ fn read_txn(jar: &CookieJar) -> Option<Txn> {
 
 /// Whether `path` is a path on this site (`/…`), safe to redirect to: not `//host` or `/\host`, which a
 /// browser reads as another origin. The confirmation's `back`.
+/// `?back=` on [`reauth`]: the page to return to.
+#[derive(serde::Deserialize)]
+struct ReauthQuery {
+    back: Option<String>,
+}
+
 fn is_local_path(path: &str) -> bool {
     path.starts_with('/') && !path.starts_with("//") && !path.starts_with("/\\")
 }
