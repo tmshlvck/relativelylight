@@ -3,8 +3,10 @@
 //! Validators are **typed predicates on the natural Rust type** (`fn(&str) -> Result<(), String>`,
 //! or a factory returning `impl Fn(i64) -> Result<(), String>`), not `serde_json::Value` closures.
 //! That makes the *same* check callable from a hand-written endpoint (which already holds a `&str` /
-//! `i64`) and from the auto-CRUD write path: the latter goes through the thin adapters in
-//! [`field`](crate::validate::field), which lift a typed predicate into a [`crud::Validator`](crate::crud::Validator).
+//! `i64`) and from the auto-CRUD write path, through
+//! [`MetaField::validate_str`](crate::crud::MetaField::validate_str) /
+//! [`validate_int`](crate::crud::MetaField::validate_int) (and a normalizer through
+//! [`on_write_str`](crate::crud::MetaField::on_write_str)).
 //!
 //! The core (addresses, ranges, lengths, enums, hostnames, hex, uuid, url, email) is **std-only** and
 //! always compiled, as are `regex_match` and `base64`/`base64_url` (over crates already in the tree).
@@ -694,58 +696,6 @@ pub mod normalize {
     }
 }
 
-// ============================== crud adapters ==============================
-
-/// Adapters that lift a typed predicate/normalizer into the `serde_json::Value`-shaped hooks the CRUD
-/// engine expects ([`Validator`](crate::crud::Validator) /
-/// [`WriteTransform`](crate::crud::WriteTransform)).
-///
-/// Most callers should prefer the [`MetaField::validate_str`](crate::crud::MetaField::validate_str)
-/// / [`validate_int`](crate::crud::MetaField::validate_int) builder sugar, which wraps these.
-pub mod field {
-    use crate::crud::{Validator, WriteTransform};
-    use serde_json::Value;
-
-    /// Lift a `&str` predicate into a field [`Validator`]. A `null` value passes (nullability is the
-    /// column's concern); a non-string, non-null value is a type error (coercion normally catches it
-    /// first).
-    pub fn str_field<F>(f: F) -> Validator
-    where
-        F: Fn(&str) -> Result<(), String> + Send + Sync + 'static,
-    {
-        Box::new(move |v: &Value| match v.as_str() {
-            Some(s) => f(s),
-            None if v.is_null() => Ok(()),
-            None => Err("expected a string".into()),
-        })
-    }
-
-    /// Lift an `i64` predicate into a field [`Validator`]. `null` passes; a non-integer, non-null
-    /// value is a type error.
-    pub fn int_field<F>(f: F) -> Validator
-    where
-        F: Fn(i64) -> Result<(), String> + Send + Sync + 'static,
-    {
-        Box::new(move |v: &Value| match v.as_i64() {
-            Some(n) => f(n),
-            None if v.is_null() => Ok(()),
-            None => Err("expected an integer".into()),
-        })
-    }
-
-    /// Lift a `&str -> String` normalizer into a field [`WriteTransform`] (non-string values pass
-    /// through untouched).
-    pub fn str_transform<F>(f: F) -> WriteTransform
-    where
-        F: Fn(&str) -> String + Send + Sync + 'static,
-    {
-        Box::new(move |v: Value| match v.as_str() {
-            Some(s) => Value::String(f(s)),
-            None => v,
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -982,24 +932,6 @@ mod tests {
         assert_eq!(normalize::ensure_trailing_dot(""), "");
         assert_eq!(normalize::canonical_ip("::0001"), "::1");
         assert_eq!(normalize::canonical_ip("bad"), "bad");
-    }
-
-    #[test]
-    fn crud_adapters() {
-        use serde_json::{json, Value};
-        let v = field::str_field(ipv4);
-        assert!(v(&json!("1.2.3.4")).is_ok());
-        assert!(v(&json!("bad")).is_err());
-        assert!(v(&Value::Null).is_ok()); // null → nullability's concern
-        assert!(v(&json!(5)).is_err()); // wrong type
-
-        let n = field::int_field(int_range(0, 10));
-        assert!(n(&json!(5)).is_ok() && n(&json!(11)).is_err());
-        assert!(n(&Value::Null).is_ok());
-
-        let t = field::str_transform(normalize::ensure_trailing_dot);
-        assert_eq!(t(json!("example.com")), json!("example.com."));
-        assert_eq!(t(json!(5)), json!(5)); // non-string passes through
     }
 
     #[test]

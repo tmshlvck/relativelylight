@@ -153,11 +153,17 @@ else is set through its method, and what introspection read from the entity is r
 | `f.validate = Some(Box::new(c))` | `f.validate(c)` |
 | `f.on_write = Some(Box::new(c))` / `f.on_read = …` | `f.on_write(c)` / `f.on_read(c)` |
 | `f.format_cell = Some(…)` / `f.format_view = …` | `f.format_cell(c)` / `f.format_view(c)` |
+| `f.validate = Some(validate::field::str_field(p))` / `int_field(p)` | `f.validate_str(p)` / `f.validate_int(p)` |
+| `f.on_write = Some(validate::field::str_transform(n))` | `f.on_write_str(n)` |
+| `model.validate_row = Some(Box::new(c))` | `model.validate_row(c)` |
 | `f.option_labels = vec![…]` | `f.option_labels([…])` |
 | `f.display = Some(FieldDisplay::Textarea { rows: 8 })` | `f.textarea(8)` (and `datetime()`, `radio()`, `range(…)`, `email()`, `url()`) |
 | `r.links = Some(true)` / `r.create = …` / `r.picker_threshold = …` | `r.picker_view(true)` / `r.picker_create(…)` / `r.picker_threshold(…)` (renamed, see below) |
 | reading `f.name`, `f.logical_type`, `f.is_pk`, `f.nullable` | `f.name()`, `f.logical_type()`, `f.is_pk()`, `f.nullable()` |
 | reading `r.name`, `r.target`, `r.cardinality` | `r.name()`, `r.target()`, `r.cardinality()` |
+
+The `validate::field` module is gone with it, and so are the hook type aliases (`crud::Validator`,
+`WriteTransform`, `ReadTransform`, `RowValidator`), which only named the fields' types.
 
 `MetaField::is_fk` is gone (it was never read; an FK column is `hidden` by default), and so are
 `MetaRelation::owns_fk` / `fk_column` from the public surface. Writing any of these facts used to

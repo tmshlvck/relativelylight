@@ -8,7 +8,7 @@ handler that holds a `&str` from a query string.
 ```rust
 use relativelylight::validate;
 
-// In the CRUD write path: MetaField sugar over the `validate::field` adapters.
+// In the CRUD write path: on a MetaField.
 a.field("value").validate_str(validate::ipv4);
 mx.field("priority").validate_int(validate::int_range(0, 65535));
 mx.field("target").validate_str(validate::all_of(vec![Box::new(validate::non_empty), Box::new(validate::fqdn)]));
@@ -124,10 +124,10 @@ range check, so there are no `i64` combinators.
 Some cleanups should accept and canonicalize rather than reject: trimming, lower-casing a hostname,
 making an FQDN absolute, the canonical form of an IPv6 address. `validate::normalize` has `trim`,
 `lowercase`, `ensure_trailing_dot` and `canonical_ip`; wire one into the write path with
-`validate::field::str_transform`:
+`MetaField::on_write_str`:
 
 ```rust
-ns.field("target").on_write(validate::field::str_transform(validate::normalize::ensure_trailing_dot));
+ns.field("target").on_write_str(validate::normalize::ensure_trailing_dot);
 ```
 
 `on_write` runs after the validators, so validate the raw shape and then canonicalize. A normalizer

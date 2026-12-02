@@ -4,10 +4,10 @@
 use crate::crud::{Cardinality, FieldDisplay, LogicalType, ValidationErrors, Fmt, FmtCtx};
 use serde_json::{Map, Value};
 
-pub type Validator = Box<dyn Fn(&Value) -> std::result::Result<(), String> + Send + Sync>;
-pub type WriteTransform = Box<dyn Fn(Value) -> Value + Send + Sync>;
-pub type ReadTransform = Box<dyn Fn(&Value) -> Value + Send + Sync>;
-pub type RowValidator =
+pub(crate) type Validator = Box<dyn Fn(&Value) -> std::result::Result<(), String> + Send + Sync>;
+pub(crate) type WriteTransform = Box<dyn Fn(Value) -> Value + Send + Sync>;
+pub(crate) type ReadTransform = Box<dyn Fn(&Value) -> Value + Send + Sync>;
+pub(crate) type RowValidator =
     Box<dyn Fn(&Map<String, Value>) -> std::result::Result<(), ValidationErrors> + Send + Sync>;
 
 /// A scalar field of an entity, configured through [`MetaModel::field`](crate::crud::MetaModel::field):
@@ -134,6 +134,19 @@ impl MetaField {
     {
         self.on_write = Some(Box::new(f));
         self
+    }
+
+    /// [`on_write`](Self::on_write) for a text column, from a `&str` normalizer such as
+    /// [`validate::normalize::trim`](crate::validate::normalize::trim); a non-string passes untouched.
+    /// It must be idempotent: an unchanged edit form posts the stored value back through it.
+    pub fn on_write_str<F>(&mut self, f: F) -> &mut Self
+    where
+        F: Fn(&str) -> String + Send + Sync + 'static,
+    {
+        self.on_write(move |v| match v.as_str() {
+            Some(s) => Value::String(f(s)),
+            None => v,
+        })
     }
 
     /// The **storage codec**, outbound: the stored value → the value every read returns, the edit
@@ -398,8 +411,11 @@ impl MetaField {
     where
         F: Fn(&str) -> std::result::Result<(), String> + Send + Sync + 'static,
     {
-        self.validate = Some(crate::validate::field::str_field(f));
-        self
+        self.validate(move |v| match v.as_str() {
+            Some(s) => f(s),
+            None if v.is_null() => Ok(()),
+            None => Err("expected a string".into()),
+        })
     }
 
     /// Attach an integer [validator](crate::validate): [`validate`](Self::validate) for an integer
@@ -408,8 +424,11 @@ impl MetaField {
     where
         F: Fn(i64) -> std::result::Result<(), String> + Send + Sync + 'static,
     {
-        self.validate = Some(crate::validate::field::int_field(f));
-        self
+        self.validate(move |v| match v.as_i64() {
+            Some(n) => f(n),
+            None if v.is_null() => Ok(()),
+            None => Err("expected an integer".into()),
+        })
     }
 }
 

@@ -111,6 +111,14 @@ is easy to miss in a diff.
   does the first for the caller, the second only served it, and the third was an optional 0.2
   cleanup. **Upgrade:** `revoke_sessions(user_id)` for an app voiding sessions; three `UPDATE`s
   for the cleanup ([MIGRATION-0.6.md §10](docs/MIGRATION-0.6.md#10-three-auth-helpers-are-gone)).
+- **Validators and normalizers attach to a field one way.** `validate::field` (`str_field`,
+  `int_field`, `str_transform`) is removed: `MetaField::validate_str` / `validate_int` were already
+  the sugar over the first two, and the new `MetaField::on_write_str(n)` takes a `&str` normalizer.
+  `MetaModel::validate_row` is a method like the field hooks, and the hook type aliases
+  (`crud::Validator`, `WriteTransform`, `ReadTransform`, `RowValidator`) are no longer public.
+  **Upgrade:** `on_write = Some(str_transform(n))` → `on_write_str(n)`,
+  `validate_row = Some(Box::new(c))` → `validate_row(c)`
+  ([MIGRATION-0.6.md §6](docs/MIGRATION-0.6.md#6-metafield-and-metarelation-one-way-in-for-each-setting)).
 
 ### Added
 

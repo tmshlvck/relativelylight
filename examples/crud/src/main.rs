@@ -181,7 +181,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // A normalizer (on_write transform) + a validator on the author: trim the name, require a
     // 2-letter ISO country code.
-    author_mm.field(author::Column::Name.as_str()).on_write(validate::field::str_transform(validate::normalize::trim));
+    author_mm.field(author::Column::Name.as_str()).on_write_str(validate::normalize::trim);
     author_mm.field(author::Column::Name.as_str()).validate_str(validate::non_empty);
     author_mm.field(author::Column::Country.as_str()).description =
         Some("ISO 3166-1 alpha-2 country code, e.g. \"US\".".into());
@@ -202,7 +202,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     author_mm.picker_create_fields([author::Column::Name.as_str(), author::Column::Country.as_str()]);
 
     // A cross-field row validator → the dialog's banner rather than one field's message.
-    post_mm.validate_row = Some(Box::new(|fields| {
+    post_mm.validate_row(|fields| {
         let get = |k: &str| fields.get(k).and_then(|v| v.as_str()).unwrap_or("");
         let mut errs = relativelylight::crud::ValidationErrors::new();
         if !get("title").is_empty() && get("title") == get("body") {
@@ -213,7 +213,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             Err(errs)
         }
-    }));
+    });
 
     // The timezone demo's table: one name, one integer-UTC timestamp. `.datetime()` is the whole
     // configuration — the cell, the form input and the CSV cell are then rendered in the caller's

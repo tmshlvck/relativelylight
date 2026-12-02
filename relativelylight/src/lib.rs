@@ -75,6 +75,6 @@ pub mod csrf;
 /// cookie), [`picker`](time::picker) and [`JS`](time::JS). See `docs/TIME.md`.
 pub mod time;
 
-/// Typed field validators and normalizers, plus the [`field`](validate::field) adapters for the CRUD
-/// write path. See `docs/DATAINPUT.md`.
+/// Typed field validators and normalizers, for the CRUD write path and your own handlers. See
+/// `docs/DATAINPUT.md`.
 pub mod validate;

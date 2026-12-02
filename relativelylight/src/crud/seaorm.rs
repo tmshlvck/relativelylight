@@ -503,7 +503,7 @@ fn link(target: Option<&dyn SeaRow>, raw: &Value) -> Value {
 pub struct MetaModel<E: EntityTrait> {
     /// Public identifier / URL segment. Defaults to `slugify(table_name)`; override before register.
     pub slug: String,
-    pub validate_row: Option<RowValidator>,
+    validate_row: Option<RowValidator>,
     /// The label as SQL — what lets a relation pointing here sort and search by it. Set by
     /// [`label_sql`](MetaModel::label_sql) or [`label_column`](MetaModel::label_column), else the
     /// [`default_label_column`]. `None`: the label is `#<pk>`, and nothing sorts by it.
@@ -699,6 +699,20 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
     pub fn constraint_message(&mut self, constraint: &str, message: impl Into<String>) -> &mut Self {
         self.constraint_messages.retain(|(c, _)| c != constraint);
         self.constraint_messages.push((constraint.to_string(), message.into()));
+        self
+    }
+
+    /// Check a written row as a whole: `Err(errors)` refuses the write, with field messages under
+    /// their fields and general ones in the banner. Runs on every surface after each field's own
+    /// checks, over the fields the write carries.
+    pub fn validate_row<F>(&mut self, f: F) -> &mut Self
+    where
+        F: Fn(&Map<String, Value>) -> std::result::Result<(), ValidationErrors>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.validate_row = Some(Box::new(f));
         self
     }
 
@@ -1883,6 +1897,23 @@ mod nullable_tests {
         pub enum Relation {}
 
         impl ActiveModelBehavior for ActiveModel {}
+    }
+
+    #[test]
+    fn typed_validators_and_normalizers_lift_onto_a_field() {
+        use crate::validate::{int_range, ipv4, normalize};
+        let mut mm = MetaModel::new(thing::Entity);
+        let check = |f: &MetaField, v: Value| (f.validate.as_ref().unwrap())(&v);
+        let f = mm.field("name").validate_str(ipv4);
+        assert!(check(f, json!("1.2.3.4")).is_ok() && check(f, json!("bad")).is_err());
+        assert!(check(f, Value::Null).is_ok(), "null is nullability's concern");
+        assert!(check(f, json!(5)).is_err(), "wrong type");
+        let f = mm.field("rank").validate_int(int_range(0, 10));
+        assert!(check(f, json!(5)).is_ok() && check(f, json!(11)).is_err() && check(f, Value::Null).is_ok());
+        let f = mm.field("note").on_write_str(normalize::ensure_trailing_dot);
+        let t = f.on_write.as_ref().unwrap();
+        assert_eq!(t(json!("example.com")), json!("example.com."));
+        assert_eq!(t(json!(5)), json!(5), "a non-string passes through");
     }
 
     #[test]

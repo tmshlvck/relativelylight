@@ -58,7 +58,7 @@ add labels/help/defaults, attach validators, or declare N:M.
 | `slug: String` | field | URL segment; default `slugify(table_name)`. Override before register. |
 | `.label_column(col)` | mut | Label rows by one column — and let *other* entities sort and search by a relation pointing here ([row labels](#row-labels)). |
 | `.label_sql(sql)` | mut | The same for an SQL expression the database computes: several columns, or other tables. |
-| `validate_row: Option<...>` | field | Cross-field validator (see [validation](#validation--transforms)). |
+| `.validate_row(f)` | mut | Cross-field validator (see [validation](#validation--transforms)). |
 | `.view_path(t)` / `.picker_create(b)` / `.picker_create_fields([…])` / `.row_class(f)` | mut | The [entity as a whole](#entity-wide-settings): its rows' own page, "+ New", a row's CSS class. |
 | `.constraint_message(name, words)` | mut | What a form says when the database refuses a write through constraint `name` ([below](#when-the-database-refuses-a-write)). |
 
@@ -622,11 +622,11 @@ post.field("title").validate(|v| {
     if v.as_str().unwrap_or("").trim().is_empty() { Err("Title cannot be empty".into()) }
     else { Ok(()) }
 });
-post.validate_row = Some(Box::new(|fields| {
+post.validate_row(|fields| {
     let mut errs = relativelylight::crud::ValidationErrors::new();
     if fields.get("title") == fields.get("body") { errs.general("Title and body must differ."); }
     if errs.is_empty() { Ok(()) } else { Err(errs) }
-}));
+});
 ```
 
 Field errors render under the field; `errors[]` are cross-field/banner errors.
