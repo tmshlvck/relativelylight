@@ -911,23 +911,15 @@ pub(super) async fn login_finish(
             return (status, super::login_page(&inner, &req, jar, Some(&msg))).into_response()
         }
     };
-    let needs_totp = account.has_totp();
-    let method = session::Method::Passkey;
-    let class = Some(row.class());
-    let token = match super::create_session(&inner, account.id, needs_totp, method, class).await {
-        Ok(t) => t,
-        Err(e) => {
-            inner.report("auth-login", "session create", &e, client_ip).await;
-            let page = super::login_page(&inner, &req, jar, Some(NOT_IN));
-            return (StatusCode::INTERNAL_SERVER_ERROR, page).into_response();
-        }
+    let (method, class) = (session::Method::Passkey, Some(row.class()));
+    let opened =
+        super::open_login(&inner, &account, account.has_totp(), method, class, &req.headers, client_ip)
+            .await;
+    let Some((token, to)) = opened else {
+        let page = super::login_page(&inner, &req, jar, Some(NOT_IN));
+        return (StatusCode::UNAUTHORIZED, page).into_response();
     };
     let (jar, _) = super::with_session(&inner, jar, token);
-    if needs_totp {
-        return (jar, Redirect::to("/login/totp")).into_response();
-    }
-    super::complete_login(&inner, &account, method, None, &req.headers, client_ip).await;
-    let to = inner.landing(&account, method, class).to_string();
     (jar, Redirect::to(&to)).into_response()
 }
 

@@ -571,16 +571,12 @@ async fn finish(
     // callback is the first step, and the session is half-authenticated until the code.
     let needs_totp = user.has_totp();
     let method = super::session::Method::Sso;
-    let Ok(token) = super::create_session(inner, user.id, needs_totp, method, None).await else {
+    let Some((token, to)) =
+        super::open_login(inner, &user, needs_totp, method, None, headers, client_ip).await
+    else {
         return refuse(StatusCode::INTERNAL_SERVER_ERROR, "session error");
     };
-    let (to, message) = match needs_totp {
-        true => ("/login/totp".to_string(), "Signed in. One more step."),
-        false => {
-            super::complete_login(inner, &user, method, None, headers, client_ip).await;
-            (inner.landing(&user, method, None).to_string(), "Signed in.")
-        }
-    };
+    let message = if needs_totp { "Signed in. One more step." } else { "Signed in." };
     Ok(Continue { session: Some(token), to, message: message.into() })
 }
 

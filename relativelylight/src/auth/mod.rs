@@ -1327,6 +1327,37 @@ pub(crate) fn sha256_hex(s: &str) -> String {
     crate::hex(&Sha256::digest(s.as_bytes()))
 }
 
+/// A first step's credentials are accepted (a password, a passkey or the SSO callback): open the
+/// session — half-authenticated when `needs_totp` — and, if that completes the sign-in,
+/// [`complete_login`]. Returns the session token and where to go next (`/login/totp` or the landing
+/// page), or `None` once a failure to create the session is reported. Every first step ends here, so
+/// they agree on all of it.
+async fn open_login(
+    inner: &Inner,
+    user: &user::Model,
+    needs_totp: bool,
+    method: session::Method,
+    class: Option<passkey::Class>,
+    headers: &HeaderMap,
+    client_ip: std::net::IpAddr,
+) -> Option<(String, String)> {
+    let token = match create_session(inner, user.id, needs_totp, method, class).await {
+        Ok(token) => token,
+        Err(e) => {
+            inner.report("auth-login", "session create", &e, client_ip).await;
+            return None;
+        }
+    };
+    let to = if needs_totp {
+        "/login/totp".to_string()
+    } else {
+        // The TOTP path completes on confirm, with the step it spent.
+        complete_login(inner, user, method, None, headers, client_ip).await;
+        inner.landing(user, method, class).to_string()
+    };
+    Some((token, to))
+}
+
 /// A sign-in is complete: stamp it ([`stamp_login`]) and report it to the audit observer as an
 /// `Update` of `auth_user` from `"auth-login"`, `after` naming the way in (`{"signed_in":
 /// "password+totp"}`). Every login path ends here, so none is left out of the audit trail.
@@ -2077,12 +2108,10 @@ async fn login_submit(
     };
     // A second step when the account has TOTP, or a passkey and passkeys are a second factor here.
     let needs_totp = user.has_totp() || inner.second_factor_ask_possible(&user).await;
-    let token = match create_session(&inner, user.id, needs_totp, session::Method::Password, None).await {
-        Ok(token) => token,
-        Err(e) => {
-            inner.report("auth-login", "session create", &e, client_ip).await;
-            return login_rejected(&inner, &req, jar);
-        }
+    let method = session::Method::Password;
+    let Some((token, to)) = open_login(&inner, &user, needs_totp, method, None, headers, client_ip).await
+    else {
+        return login_rejected(&inner, &req, jar);
     };
     // Credentials accepted → forget this account's failures (the address's are left alone: one valid
     // login shouldn't reset a spraying source's budget).
@@ -2090,15 +2119,7 @@ async fn login_submit(
     // The session cookie is set either way; while `awaiting_totp` it grants nothing until the second
     // factor is confirmed at /login/totp. The CSRF token is rotated with it (privilege change).
     let (jar, _) = with_session(&inner, jar, token);
-    let dest = if needs_totp {
-        "/login/totp"
-    } else {
-        // Login is complete (no 2FA) — stamp last_login now (the TOTP path stamps on confirm, with the
-        // step it spent).
-        complete_login(&inner, &user, session::Method::Password, None, headers, client_ip).await;
-        inner.landing(&user, session::Method::Password, None)
-    };
-    (jar, Redirect::to(dest)).into_response()
+    (jar, Redirect::to(&to)).into_response()
 }
 
 /// The one answer to a failed sign-in, whatever failed: `401` and the generic message.

@@ -171,6 +171,9 @@ is easy to miss in a diff.
 - **`Form::redirect` percent-encodes the saved row's key** into `{id}`, as every other URL the
   crate builds does. A text primary key holding `/`, `?`, `#` or a space produced a wrong URL. The
   `#row-…` anchor a table's write returns to is encoded the same way.
+- **The three ways to sign in open a session one way.** An SSO sign-in whose session could not be
+  created now reports it to the error observer, as the password and passkey sign-ins do, and a
+  passkey sign-in answers it with the ordinary `401` rejection (was `500`), as the password one does.
 
 ## [0.5.0] — 2026-11-22
 
