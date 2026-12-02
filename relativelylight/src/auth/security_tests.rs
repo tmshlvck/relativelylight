@@ -19,7 +19,7 @@
 
 use super::*;
 use crate::auth::lockout::Lockout;
-use crate::authz::{Decision, Operation};
+use crate::authz::{Caller, Decision, Operation};
 use crate::validate::PasswordPolicy;
 use axum::body::Body;
 use axum::http::{header, Request};
@@ -3364,7 +3364,8 @@ async fn decisions(fx: &Fx, cookie: Option<&str>) -> Vec<(&'static str, Decision
     ];
     let mut out = Vec::new();
     for (name, gate) in gates {
-        out.push((name, gate.authorize(read, &headers).await, gate.authorize(write, &headers).await));
+        let caller = Caller::new(&headers);
+        out.push((name, gate.authorize(read, &caller).await, gate.authorize(write, &caller).await));
     }
     out
 }
@@ -3407,6 +3408,25 @@ async fn gate_presets_decide_by_audience() {
         decisions(&fx, Some(&editor)).await.iter().all(|(_, r, w)| *r == Allow && *w == Allow),
         "a member of the named group is allowed by every preset"
     );
+}
+
+#[tokio::test]
+async fn a_caller_is_identified_once_per_request_and_per_auth() {
+    let fx = Fx::new().await;
+    fx.user("alice").await;
+    let token = fx.session_for("alice").await;
+    let headers = fx.headers(Some(&fx.cookie(&token)));
+    let caller = Caller::new(&headers);
+    assert_eq!(fx.auth.identify_caller(&caller).await.map(|w| w.username), Some("alice".into()));
+
+    // Another `Auth` reads its own cookie: the first one's answer is not its answer.
+    let other = Auth::new(fx.db.clone(), Lockout::default()).cookie_name("other_session");
+    assert!(other.identify_caller(&caller).await.is_none(), "keyed per Auth");
+
+    // The session ends: this request keeps the answer it started with, the next one doesn't.
+    session::Entity::delete_by_id(token.clone()).exec(&fx.db).await.unwrap();
+    assert!(fx.auth.identify_caller(&caller).await.is_some(), "resolved once for this request");
+    assert!(fx.auth.identify_caller(&Caller::new(&headers)).await.is_none(), "control: a new request looks again");
 }
 
 #[tokio::test]
@@ -3815,7 +3835,7 @@ async fn a_key_never_opens_the_ui() {
     assert!(fx.auth.identify(&bearer).await.is_none(), "identify ignores Authorization");
     assert!(fx.identify_token(&raw).await.is_none(), "a key presented as the session cookie is nobody");
     let gate = GroupReadWrite::new(&fx.auth, ["admin"]);
-    assert_eq!(gate.authorize(Operation::Read, &bearer).await, Decision::NeedsLogin);
+    assert_eq!(gate.authorize(Operation::Read, &Caller::new(&bearer)).await, Decision::NeedsLogin);
 
     let req = fx.req("GET", "/profile", None).header(header::AUTHORIZATION, format!("Bearer {raw}"));
     fx.send(req.body(Body::empty()).unwrap()).await.assert_redirect("/login");

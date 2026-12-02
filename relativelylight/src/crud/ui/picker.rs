@@ -3,7 +3,7 @@
 
 use super::state::{Mode, ViewState};
 use super::{authorize, render, render_err, Form, Outcome, Table};
-use crate::authz::Operation;
+use crate::authz::{Caller, Operation};
 use crate::crud::engine::find;
 use crate::crud::{Cardinality, Column, Engine, Error, Result};
 use askama::Template;
@@ -105,21 +105,22 @@ impl<'a> Picker<'a> {
     /// row, with `&edit=<id>` its edit form. `400` if it names no relation of that entity, or asks
     /// for a page the relation doesn't offer.
     pub async fn render_for(&self, headers: &HeaderMap, state: &ViewState) -> Result<String> {
+        let caller = &Caller::new(headers);
         let p = self.picked(state)?;
         match (&state.created, &state.mode) {
             (Some(id), _) => {
                 // The label is a read of the target; "+" is only offered to who may list it.
-                self.open_create(&p, headers).await?;
+                self.open_create(&p, caller).await?;
                 let label = render::label(self.engine, &p.target, id).await?;
                 CreatedTmpl { id: id.clone(), label }.render().map_err(render_err)
             }
             (None, Mode::New) => {
-                self.open_create(&p, headers).await?;
-                self.form(&p.target).render_for(headers, state).await
+                self.open_create(&p, caller).await?;
+                self.form(&p.target).render_in(caller, state).await
             }
             (None, Mode::Show(id)) => {
-                self.open_view(&p, headers).await?;
-                let edit = match self.engine.permits(&p.target, Operation::Update, headers).await {
+                self.open_view(&p, caller).await?;
+                let edit = match self.engine.permits_for(&p.target, Operation::Update, caller).await {
                     true => p.href("edit", id),
                     false => String::new(),
                 };
@@ -127,15 +128,15 @@ impl<'a> Picker<'a> {
                     true => Some((format!("{}:{id}", p.target), render::label(self.engine, &p.target, id).await?)),
                     false => None,
                 };
-                Table::new(self.engine, &p.target).render_linked(headers, id, edit, saved).await
+                Table::new(self.engine, &p.target).render_linked(caller, id, edit, saved).await
             }
             (None, Mode::Edit(id)) => {
-                self.open_view(&p, headers).await?;
-                self.edit_form(&p, id).cancel(p.href("show", id)).render_for(headers, state).await
+                self.open_view(&p, caller).await?;
+                self.edit_form(&p, id).cancel(p.href("show", id)).render_in(caller, state).await
             }
             _ => {
                 let table = Table::new(self.engine, &p.target).per_page(self.per_page);
-                table.render_pick(headers, state, p.many).await
+                table.render_pick(caller, state, p.many).await
             }
         }
     }
@@ -153,19 +154,20 @@ impl<'a> Picker<'a> {
         body: &[u8],
         state: &ViewState,
     ) -> Result<Outcome> {
+        let caller = &Caller::new(headers);
         let p = self.picked(state)?;
         match &state.mode {
             Mode::New => {
-                self.open_create(&p, headers).await?;
-                match self.form(&p.target).redirect("{id}").submit(headers, client_ip, body, state).await? {
+                self.open_create(&p, caller).await?;
+                match self.form(&p.target).redirect("{id}").submit_in(caller, client_ip, body, state).await? {
                     Outcome::Done(id) => Ok(Outcome::Done(p.href("created", &id))),
                     invalid => Ok(invalid),
                 }
             }
             Mode::Edit(id) => {
-                self.open_view(&p, headers).await?;
+                self.open_view(&p, caller).await?;
                 // `.edit(id)` pins the write to the URL's row: a posted `_id` naming another is refused.
-                match self.edit_form(&p, id).redirect("{id}").submit(headers, client_ip, body, state).await? {
+                match self.edit_form(&p, id).redirect("{id}").submit_in(caller, client_ip, body, state).await? {
                     Outcome::Done(_) => Ok(Outcome::Done(format!("{}&saved=1", p.href("show", id)))),
                     invalid => Ok(invalid),
                 }
@@ -176,7 +178,7 @@ impl<'a> Picker<'a> {
 
     /// The prelude of every page past the plain picker: the relation offers it (`on`, else `400`,
     /// as when the app has it off), and the caller passes the target's `op` gate.
-    async fn open(&self, p: &Picked, on: bool, op: Operation, headers: &HeaderMap) -> Result<()> {
+    async fn open(&self, p: &Picked, on: bool, op: Operation, caller: &Caller<'_>) -> Result<()> {
         if !on {
             return Err(Error::BadRequest(format!(
                 "crud::Picker: {}.{} offers no such page (Engine::picker_create / picker_view, \
@@ -184,18 +186,18 @@ impl<'a> Picker<'a> {
                 p.slug, p.relation
             )));
         }
-        authorize(self.engine, op, &p.target, headers).await
+        authorize(self.engine, op, &p.target, caller).await
     }
 
     /// [`open`](Self::open) the create form and what it reports: "+ New" offered, and the target
     /// listable — the page that reports the new row shows its label.
-    async fn open_create(&self, p: &Picked, headers: &HeaderMap) -> Result<()> {
-        self.open(p, p.create, Operation::List, headers).await
+    async fn open_create(&self, p: &Picked, caller: &Caller<'_>) -> Result<()> {
+        self.open(p, p.create, Operation::List, caller).await
     }
 
     /// [`open`](Self::open) a linked row or its edit form: links offered, and the row readable.
-    async fn open_view(&self, p: &Picked, headers: &HeaderMap) -> Result<()> {
-        self.open(p, p.view, Operation::Read, headers).await
+    async fn open_view(&self, p: &Picked, caller: &Caller<'_>) -> Result<()> {
+        self.open(p, p.view, Operation::Read, caller).await
     }
 
     /// The edit form of a linked row, inside the picker's dialog.

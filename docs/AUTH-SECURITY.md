@@ -13,9 +13,9 @@ Explains [AUTH.md §5f](AUTH.md#5f-session-lifetime--revocation).
 **The idle clock is the one that bounds a stolen cookie.** Without it, an attacker who lifts a cookie
 has the full absolute window, whether or not the victim ever comes back.
 
-**`last_seen_at` is refreshed lazily** (only when more than a minute stale) because `identify` is
-called once per gated model: an `Admin` page with five tables resolves the caller five times, so an
-eager refresh would turn one page render into five writes.
+**`last_seen_at` is refreshed lazily** (only when more than a minute stale) because `identify` runs
+several times for one page: the app's shell asks, and so does each table, form or picker the page
+renders, so an eager refresh would turn one page into several writes.
 
 **`Auth::identify` never changes a session id**, so it stays a cheap call that needs no response to
 write into. Everything that changes an id happens inside a POST handler that already owns its

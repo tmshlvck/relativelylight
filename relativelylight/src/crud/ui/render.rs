@@ -54,23 +54,14 @@ impl Links {
         engine: &crate::crud::Engine,
         slug: &str,
         cols: &[Column],
-        headers: &http::HeaderMap,
+        caller: &crate::authz::Caller<'_>,
     ) -> Links {
         let mut out = Vec::new();
-        let mut readable: Vec<(String, bool)> = Vec::new();
         for col in cols {
             let Column::Relation { name, target, links, .. } = col else { continue };
             // The relation's own choice, else the app's.
             let Some(path) = engine.picker_view_path(*links) else { continue };
-            let ok = match readable.iter().find(|(t, _)| t == target) {
-                Some((_, ok)) => *ok,
-                None => {
-                    let ok = engine.permits(target, crate::authz::Operation::Read, headers).await;
-                    readable.push((target.clone(), ok));
-                    ok
-                }
-            };
-            if ok {
+            if engine.permits_for(target, crate::authz::Operation::Read, caller).await {
                 out.push(Linked {
                     relation: name.clone(),
                     target: target.clone(),

@@ -10,7 +10,7 @@ use super::{
     csv_header, in_view, is_filterable, is_pinnable, range_kind, render_err, renders, Outcome, RangeKind,
     Surface, Writes,
 };
-use crate::authz::Operation;
+use crate::authz::{Caller, Operation};
 use crate::crud::engine::find;
 use crate::crud::text::Pins;
 use crate::crud::{Cardinality, Column, Engine, EntityMeta, Error, ListQuery, Page, Result};
@@ -349,10 +349,10 @@ impl<'a> Table<'a> {
     }
 
     /// What this caller is offered: each write this table accepts that the gate also allows them.
-    async fn offer(&self, headers: &HeaderMap) -> Writes {
+    async fn offer(&self, caller: &Caller<'_>) -> Writes {
         let w = self.writes();
         let permits = |on: bool, op: Operation| async move {
-            on && self.engine.permits(&self.slug, op, headers).await
+            on && self.engine.permits_for(&self.slug, op, caller).await
         };
         Writes {
             create: permits(w.create, Operation::Create).await,
@@ -540,17 +540,18 @@ impl<'a> Table<'a> {
     /// filter/sort column, a widget that can't render its column) — naming the column, because a
     /// control that silently did nothing is the bug that gets found in production.
     pub async fn render_for(&self, headers: &HeaderMap, state: &ViewState) -> Result<String> {
+        let caller = &Caller::new(headers);
         let cols = self.engine.columns(&self.slug)?;
         let meta = self.engine.meta(&self.slug)?;
         check_widgets(&self.slug, &cols)?;
         check_sort(&self.slug, &cols, &self.sort)?;
-        let Listing { state, tz, page, shown } = self.listing(&cols, headers, state).await?;
-        let can = self.offer(headers).await;
+        let Listing { state, tz, page, shown } = self.listing(&cols, caller, state).await?;
+        let can = self.offer(caller).await;
         let csrf = csrf_token(self.engine, headers);
         let per_page_options = self.per_page_options(&state);
         let (controls, ranges, chips) = self.filter_views(&cols, &state, &tz).await?;
         let pins = self.pins(&cols)?;
-        let links = render::Links::resolve(self.engine, &self.slug, &cols, headers).await;
+        let links = render::Links::resolve(self.engine, &self.slug, &cols, caller).await;
 
         let dialog = match &state.mode {
             // A read-only row is a *read*: a caller who may not write still gets it.
@@ -561,11 +562,11 @@ impl<'a> Table<'a> {
                 self.detail_view(&cols, id, headers, &tz, &links, chrome).await?
             }
             Mode::New if can.create => {
-                self.dialog(&cols, &pins, &state.mode, &state, headers, &csrf).await?
+                self.dialog(&cols, &pins, &state.mode, &state, caller, &csrf).await?
             }
             Mode::Edit(id) if can.update => {
                 in_view(self.engine, &self.slug, &pins, id).await?;
-                self.dialog(&cols, &pins, &state.mode, &state, headers, &csrf).await?
+                self.dialog(&cols, &pins, &state.mode, &state, caller, &csrf).await?
             }
             Mode::Import if can.import => self.import_dialog(&cols, &state, &csrf)?,
             // The list, or a dialog this caller isn't offered here: a typed URL opens nothing.
@@ -621,12 +622,12 @@ impl<'a> Table<'a> {
     /// the caller may not list the entity.
     pub(super) async fn render_pick(
         &self,
-        headers: &HeaderMap,
+        caller: &Caller<'_>,
         state: &ViewState,
         many: bool,
     ) -> Result<String> {
         let cols = self.engine.columns(&self.slug)?;
-        let Listing { state, tz, page, mut shown } = self.listing(&cols, headers, state).await?;
+        let Listing { state, tz, page, mut shown } = self.listing(&cols, caller, state).await?;
         // A to-many column is a stack of badges per row — every post an author wrote — which says
         // nothing about which author to choose and makes each row a screen tall.
         shown.retain(|c| !matches!(c, Column::Relation { cardinality: Cardinality::ToMany, .. }));
@@ -654,12 +655,12 @@ impl<'a> Table<'a> {
     /// read one. **The read enforcement point**: with no JSON API behind the UI, a caller who may
     /// not list this entity must not receive its rows in an HTML page either — so this is a
     /// refusal, not a matter of which buttons get drawn.
-    async fn listing(&self, cols: &[Column], headers: &HeaderMap, state: &ViewState) -> Result<Listing> {
-        authorize(self.engine, Operation::List, &self.slug, headers).await?;
+    async fn listing(&self, cols: &[Column], caller: &Caller<'_>, state: &ViewState) -> Result<Listing> {
+        authorize(self.engine, Operation::List, &self.slug, caller).await?;
         if state.mode != Mode::List {
-            authorize(self.engine, Operation::Read, &self.slug, headers).await?;
+            authorize(self.engine, Operation::Read, &self.slug, caller).await?;
         }
-        let tz = Tz::from_headers(headers);
+        let tz = Tz::from_headers(caller.headers());
         let state = self.effective_state(state, cols)?;
         let page = self.engine.list(&self.slug, &self.list_query(&state, cols, &tz)?, false).await?;
         let shown = self.shown_columns(cols)?;
@@ -698,7 +699,7 @@ impl<'a> Table<'a> {
             choices: &[],
             writes: self.writes(),
         };
-        apply(&surface, &cols, headers, client_ip, posted, &state).await.map(|(outcome, _)| outcome)
+        apply(&surface, &cols, &Caller::new(headers), client_ip, posted, &state).await.map(|(outcome, _)| outcome)
     }
 
     /// This view as CSV — the same rows, filters, sort and search, unpaginated, with datetimes in the
@@ -708,7 +709,7 @@ impl<'a> Table<'a> {
         if !self.export {
             return Err(Error::Forbidden);
         }
-        authorize(self.engine, Operation::List, &self.slug, headers).await?;
+        authorize(self.engine, Operation::List, &self.slug, &Caller::new(headers)).await?;
         let cols = self.engine.columns(&self.slug)?;
         let state = self.effective_state(state, &cols)?;
         let tz = Tz::from_headers(headers);
@@ -1059,11 +1060,11 @@ impl<'a> Table<'a> {
         pins: &Pins,
         mode: &Mode,
         state: &ViewState,
-        headers: &HeaderMap,
+        caller: &Caller<'_>,
         csrf: &str,
     ) -> Result<String> {
         let creating = *mode == Mode::New;
-        let tz = Tz::from_headers(headers);
+        let tz = Tz::from_headers(caller.headers());
         let pinned: Vec<String> = pins.eq.iter().map(|(name, _)| name.clone()).collect();
         check_fields(&self.slug, cols, &self.fields, &self.omit, &pinned, creating)?;
         let shown = |name: &str| self.form_renders(pins, name);
@@ -1081,7 +1082,7 @@ impl<'a> Table<'a> {
             row.as_ref(),
             state,
             &tz,
-            &widgets::Relations::new(&self.slug, headers),
+            &widgets::Relations::new(&self.slug, caller),
             &widgets::Presets { initial: &self.initial, sets: &pins.sets, ..Default::default() },
         )
         .await?;
@@ -1111,16 +1112,16 @@ impl<'a> Table<'a> {
     /// reads. Read is the caller's to authorize.
     pub(super) async fn render_linked(
         &self,
-        headers: &HeaderMap,
+        caller: &Caller<'_>,
         id: &str,
         edit: String,
         saved: Option<(String, String)>,
     ) -> Result<String> {
         let cols = self.engine.columns(&self.slug)?;
-        let tz = Tz::from_headers(headers);
-        let links = render::Links::resolve(self.engine, &self.slug, &cols, headers).await;
+        let tz = Tz::from_headers(caller.headers());
+        let links = render::Links::resolve(self.engine, &self.slug, &cols, caller).await;
         let chrome = DetailChrome { close: None, edit, saved };
-        self.detail_view(&cols, id, headers, &tz, &links, chrome).await
+        self.detail_view(&cols, id, caller.headers(), &tz, &links, chrome).await
     }
 
     /// One row, read-only: every published column, rendered by the same code as the table's cells,

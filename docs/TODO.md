@@ -11,12 +11,6 @@ Open work, highest impact first, and the only place for it. `- [ ]` is work to d
   (or, for an index, matching keys).
 - [ ] **More filter operators** (`filter[ttl][gt]=300`, `[is_null]`). `[from]`/`[to]` ranges, the
   `fixed_in` set pin and filtering by a to-many relation have shipped; the URL grammar nests for the rest. Wait for a real need.
-- [ ] **Ask each gate once per request.** A built-in gate resolves the caller (session, user,
-  groups: a few queries) on every `permits`/`decide`. One render asks several: the table's
-  controls, each linked relation's Read, a form's relation fields (memoised per form since the
-  relation dialogs; not across the table, its links and its dialog). A per-request memo keyed by
-  `(slug, op)`, or resolving the identity once and handing it to `Authz`, would make it one. Cheap on
-  SQLite; it adds up on a busy list page with a remote database.
 - [ ] **Choices that follow another field** — a relation's filter taking its value from another
   field of the form, re-narrowed live when it changes (`Form::choices` is fixed per render;
   DESIGN.md → crud says how it would extend). Wait for a form that can't fix the other field

@@ -12,7 +12,7 @@
 //! `address`. Creating a work order for an airline that doesn't exist yet means creating the
 //! airline, which means creating its address.
 
-use crate::authz::{Authz, Decision, Open, Operation};
+use crate::authz::{Authz, Caller, Decision, Open, Operation};
 use crate::crud::{
     Engine, Error, esc, FmtCtx, Crud, MetaModel, Form, Outcome, Picker, Table, ViewState,
 };
@@ -110,7 +110,7 @@ enum Gate {
 
 #[async_trait]
 impl Authz for Gate {
-    async fn authorize(&self, op: Operation, _headers: &HeaderMap) -> Decision {
+    async fn authorize(&self, op: Operation, _: &Caller<'_>) -> Decision {
         match (self, op) {
             (Gate::NoCreate, Operation::Create) => Decision::Denied,
             (Gate::WriteOnly, Operation::List | Operation::Read) => Decision::Denied,

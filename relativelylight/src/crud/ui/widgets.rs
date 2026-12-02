@@ -3,10 +3,9 @@
 //! column's create-default, else nothing.
 
 use super::state::ViewState;
-use crate::authz::Operation;
+use crate::authz::{Caller, Operation};
 use crate::crud::{Cardinality, Column, Engine, FieldDisplay, ListQuery, LogicalType, Result};
 use crate::time::Tz;
-use http::HeaderMap;
 use serde_json::Value;
 
 pub(crate) struct FieldV {
@@ -56,29 +55,16 @@ pub(crate) enum Widget {
 /// another.
 pub(crate) struct Relations<'r> {
     pub slug: &'r str,
-    pub headers: &'r HeaderMap,
-    /// The gates' answers so far in this render, `(target, op, allowed)`: a gate may cost a session
-    /// lookup, and a form asks the same target's List for its input and its "+ New", and again for
-    /// a second relation to the same table.
-    gates: std::sync::Mutex<Vec<(String, Operation, bool)>>,
+    pub caller: &'r Caller<'r>,
 }
 
 impl<'r> Relations<'r> {
-    pub fn new(slug: &'r str, headers: &'r HeaderMap) -> Self {
-        Self { slug, headers, gates: Default::default() }
+    pub fn new(slug: &'r str, caller: &'r Caller<'r>) -> Self {
+        Self { slug, caller }
     }
 
-    /// `engine.permits(target, op, headers)`, asked once per render.
     async fn permits(&self, engine: &Engine, target: &str, op: Operation) -> bool {
-        let known = |g: &Vec<(String, Operation, bool)>| {
-            g.iter().find(|(t, o, _)| t == target && *o == op).map(|(_, _, ok)| *ok)
-        };
-        if let Some(ok) = known(&self.gates.lock().unwrap()) {
-            return ok;
-        }
-        let ok = engine.permits(target, op, self.headers).await;
-        self.gates.lock().unwrap().push((target.to_string(), op, ok));
-        ok
+        engine.permits_for(target, op, self.caller).await
     }
 }
 
@@ -205,7 +191,7 @@ async fn within(
         }
         Column::Relation { target, .. } => {
             let chosen = relation_values(name, row, state, presets);
-            let listable = engine.permits(target, Operation::List, rel.headers).await;
+            let listable = rel.permits(engine, target, Operation::List).await;
             labelled(engine, target, set, listable)
                 .await?
                 .into_iter()

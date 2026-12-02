@@ -881,10 +881,7 @@ impl Engine {
         op: crate::authz::Operation,
         headers: &::http::HeaderMap,
     ) -> crate::authz::Decision {
-        match self.authz.get(slug) {
-            Some(gate) => gate.authorize(op, headers).await,
-            None => crate::authz::Decision::Denied,
-        }
+        self.decide_for(slug, op, &crate::authz::Caller::new(headers)).await
     }
 
     /// Whether the model's gate would allow `op` for this request. Used by the UI to hide write
@@ -896,6 +893,36 @@ impl Engine {
         headers: &::http::HeaderMap,
     ) -> bool {
         matches!(self.decide(slug, op, headers).await, crate::authz::Decision::Allow)
+    }
+
+    /// [`decide`](Engine::decide), each gate asked once per `(slug, op)` for this caller.
+    pub(crate) async fn decide_for(
+        &self,
+        slug: &str,
+        op: crate::authz::Operation,
+        caller: &crate::authz::Caller<'_>,
+    ) -> crate::authz::Decision {
+        let known = |d: &Vec<(String, crate::authz::Operation, crate::authz::Decision)>| {
+            d.iter().find(|(s, o, _)| s == slug && *o == op).map(|(_, _, d)| *d)
+        };
+        if let Some(d) = known(&caller.decisions.lock().unwrap()) {
+            return d;
+        }
+        let d = match self.authz.get(slug) {
+            Some(gate) => gate.authorize(op, caller).await,
+            None => crate::authz::Decision::Denied,
+        };
+        caller.decisions.lock().unwrap().push((slug.to_string(), op, d));
+        d
+    }
+
+    pub(crate) async fn permits_for(
+        &self,
+        slug: &str,
+        op: crate::authz::Operation,
+        caller: &crate::authz::Caller<'_>,
+    ) -> bool {
+        matches!(self.decide_for(slug, op, caller).await, crate::authz::Decision::Allow)
     }
 
     /// Register an accessor and its authorization gate. Panics on a duplicate slug.

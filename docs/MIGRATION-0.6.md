@@ -97,9 +97,33 @@ aircraft.label_sql("{self}.manufacturer || ': ' || {self}.type");
   ignores spaces (PostgreSQL with most non-`C` locales), where `Jan Novak` and `Jana Adams` can
   swap. A row with no target is still last.
 - **A misspelt column** was a panic at registration. In SQL it is found by `crud.check().await?`
-  (§4) or, without it, by the first page that shows the label.
+  (below) or, without it, by the first page that shows the label.
 
-## 4. New: labels from other tables, and `Crud::check`
+## 4. A gate is handed a `Caller`, not the headers
+
+`Authz::authorize` takes the request as an `authz::Caller` in place of `&HeaderMap`. One `Caller`
+is shared by every gate a render or a write consults, so the caller's session is looked up once per
+render and each gate is asked once per operation, where a page used to resolve it for every control,
+relation and link ([AUTH.md §6](AUTH.md#6-authz--the-gate)).
+
+**What can break:** a gate of your own. Take a `Caller`, read the headers from it, and resolve the
+identity with `identify_caller`, which shares the answer with the other gates:
+
+```rust
+// 0.5
+async fn authorize(&self, op: Operation, headers: &HeaderMap) -> Decision {
+    match self.auth.identify(headers).await { /* … */ }
+}
+// 0.6
+async fn authorize(&self, op: Operation, caller: &Caller<'_>) -> Decision {
+    match self.auth.identify_caller(caller).await { /* … */ }
+}
+```
+
+A test calling a gate directly passes `&Caller::new(&headers)`. `Engine::decide` / `permits` and
+every `render_for` / `submit` still take the headers.
+
+## 5. New: labels from other tables, and `Crud::check`
 
 Nothing to change for this one, but it is what 0.6 offers where an app worked around labels before:
 

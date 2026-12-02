@@ -13,7 +13,7 @@ Usage lives in the guides; open work is in [TODO.md](TODO.md).
 |---|---|---|
 | `crud` | SeaORM entities → a typed engine (list/read/write/validate/gate) and its web UI: table, form, admin panel, relation picker, CSV | [CRUD.md](CRUD.md) |
 | `auth` | users/groups, sessions, login, TOTP 2FA, OIDC SSO, API keys, gate presets | [AUTH.md](AUTH.md); the reasoning in [AUTH-SECURITY.md](AUTH-SECURITY.md) |
-| `authz` | the per-model gate trait (`Authz`, `Decision`, `Open`), apart from `auth` so a gate can use any credential | [AUTH.md §6](AUTH.md#6-authz--the-gate) |
+| `authz` | the per-model gate trait (`Authz`, `Caller`, `Decision`, `Open`), apart from `auth` so a gate can use any credential | [AUTH.md §6](AUTH.md#6-authz--the-gate) |
 | `middleware` | `resolve_real_ip` — required; the caller's address, resolved once | [AUTH.md §4](AUTH.md#4-middleware-the-module-provides) |
 | `csrf` | the double-submit token every cookie-authenticated write checks | [AUTH.md §7](AUTH.md#7-csrf-double-submit-token) |
 | `observe` | the write observer for audit logging, and the error observer for failures a response hides | [CRUD.md → Write observer](CRUD.md#write-observer-audit) |
@@ -42,8 +42,11 @@ Usage lives in the guides; open work is in [TODO.md](TODO.md).
    engine reaches identity only through the `authz` gate, and `files` touches neither the engine nor
    the database. The one required piece of wiring is `middleware::resolve_real_ip`, so the lockout,
    audit events and the app's log agree about who called.
-4. **Authorization is a per-model gate handed the request headers.** It resolves identity itself, so
-   it needs no middleware and works for credentials this crate doesn't know.
+4. **Authorization is a per-model gate handed the request** (an `authz::Caller`: its headers). It
+   resolves identity itself, so it needs no middleware and works for credentials this crate doesn't
+   know. The `Caller` is shared by every gate one render or write consults, and carries what they
+   resolved, so a page asking a dozen gates looks its caller up once and asks each gate once per
+   operation; the next render is a new `Caller`, so a revoked session is never served from it.
    Row-level access is out of scope; an app expresses it by shape (a table per document kind) or in
    its own handler.
 5. **The app owns its database.** Modules describe their tables (`table_create_statements`); the app's
@@ -311,7 +314,7 @@ Usage lives in the guides; open work is in [TODO.md](TODO.md).
   provider), so it is made first and kept on the session, **one-use**: spent by the next sensitive
   action, it is per request still ([why](AUTH-SECURITY.md#re-authentication)).
 - **Not here, on purpose:** a registration page, request logging, scoped keys. Each is product
-  policy; the gate receives the headers, so an app's own credential needs no change here.
+  policy; the gate receives the request, so an app's own credential needs no change here.
 
 ## files
 

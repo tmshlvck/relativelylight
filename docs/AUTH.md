@@ -1140,8 +1140,9 @@ pub enum Decision  { Allow, NeedsLogin, Denied }
 
 #[async_trait]
 pub trait Authz: Send + Sync {
-    async fn authorize(&self, op: Operation, headers: &HeaderMap) -> Decision;
+    async fn authorize(&self, op: Operation, caller: &Caller<'_>) -> Decision;
 }
+pub struct Caller<'a> { … }             // the request: `caller.headers()`
 pub struct Open;                        // allow everything
 impl<T: Authz + ?Sized> Authz for Arc<T> {…}   // so one Arc gate can guard many models
 
@@ -1150,9 +1151,12 @@ pub struct Identity { pub id: String, pub username: String, pub groups: Vec<Stri
 ```
 
 A gate is **attached per model**, so it takes no model argument — instead of one impl branching on a
-slug, you hand different models different gates. It's given the request headers and resolves the
-identity *itself* (the identity-resolving presets hold an [`Auth`] handle and call
-`auth.identify(headers)`), so it can also key off anything else in the request. It returns a
+slug, you hand different models different gates. It's given the request as a `Caller` and resolves
+the identity *itself* (the identity-resolving presets hold an [`Auth`] handle and call
+`auth.identify_caller(caller)`), so it can also key off anything else in `caller.headers()`. One
+`Caller` serves every gate a render or a write asks, so `identify_caller` looks the session up once
+per render however many gates ask, and the engine asks each gate once per operation. A gate of
+your own calls `identify_caller` too, not `identify`. It returns a
 `Decision` the caller renders: the `crud` engine maps `Allow`/`NeedsLogin`/`Denied` →
 `200`/`401`/`403`; a page handler serves `NeedsLogin` as a redirect to `Auth::login_path`. The gate
 decides per model, not per row.

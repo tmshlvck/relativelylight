@@ -78,7 +78,7 @@ use axum::routing::{get, post};
 use axum::Router;
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use pages::*;
-use crate::authz::{Authz, Decision, Operation};
+use crate::authz::{Authz, Caller, Decision, Operation};
 use crate::middleware::RealIp;
 use sea_orm::sea_query::TableCreateStatement;
 use sea_orm::{
@@ -236,8 +236,8 @@ impl UserReadWrite {
 
 #[async_trait]
 impl Authz for UserReadWrite {
-    async fn authorize(&self, _: Operation, headers: &HeaderMap) -> Decision {
-        match self.0.identify(headers).await {
+    async fn authorize(&self, _: Operation, caller: &Caller<'_>) -> Decision {
+        match self.0.identify_caller(caller).await {
             Some(_) => Decision::Allow,
             None => Decision::NeedsLogin,
         }
@@ -267,8 +267,8 @@ impl UserReadGroupWrite {
 
 #[async_trait]
 impl Authz for UserReadGroupWrite {
-    async fn authorize(&self, op: Operation, headers: &HeaderMap) -> Decision {
-        match self.auth.identify(headers).await {
+    async fn authorize(&self, op: Operation, caller: &Caller<'_>) -> Decision {
+        match self.auth.identify_caller(caller).await {
             None => Decision::NeedsLogin,
             Some(_) if !op.is_write() => Decision::Allow,
             Some(who) if who.in_any_group(&self.write_groups) => Decision::Allow,
@@ -301,11 +301,11 @@ impl PublicReadGroupWrite {
 
 #[async_trait]
 impl Authz for PublicReadGroupWrite {
-    async fn authorize(&self, op: Operation, headers: &HeaderMap) -> Decision {
+    async fn authorize(&self, op: Operation, caller: &Caller<'_>) -> Decision {
         if !op.is_write() {
             return Decision::Allow; // public read
         }
-        match self.auth.identify(headers).await {
+        match self.auth.identify_caller(caller).await {
             None => Decision::NeedsLogin,
             Some(who) if who.in_any_group(&self.write_groups) => Decision::Allow,
             Some(_) => Decision::Denied,
@@ -344,8 +344,8 @@ impl GroupReadWrite {
 
 #[async_trait]
 impl Authz for GroupReadWrite {
-    async fn authorize(&self, _: Operation, headers: &HeaderMap) -> Decision {
-        match self.auth.identify(headers).await {
+    async fn authorize(&self, _: Operation, caller: &Caller<'_>) -> Decision {
+        match self.auth.identify_caller(caller).await {
             None => Decision::NeedsLogin,
             Some(who) if self.admits(&who) => Decision::Allow,
             Some(_) => Decision::Denied,
@@ -1882,13 +1882,26 @@ impl Auth {
     pub async fn identify(&self, headers: &HeaderMap) -> Option<Identity> {
         identity_of(&self.inner, headers).await
     }
+
+    /// [`identify`](Auth::identify), once per [`Caller`]: the gates a render consults share the
+    /// answer, so a page asking a dozen of them looks the session up once. What a gate of your own
+    /// calls.
+    pub async fn identify_caller(&self, caller: &Caller<'_>) -> Option<Identity> {
+        let key = Arc::as_ptr(&self.inner) as usize;
+        let known = caller.identities.lock().unwrap().iter().find(|(k, _)| *k == key).map(|(_, who)| who.clone());
+        if let Some(who) = known {
+            return who;
+        }
+        let who = self.identify(caller.headers()).await;
+        caller.identities.lock().unwrap().push((key, who.clone()));
+        who
+    }
 }
 
 // ===================== Internals =====================
 
-/// How stale `last_seen_at` must be before a read bothers to refresh it. Identity is resolved once per
-/// gated model, so a page rendering five tables resolves it five times; without this grace every one of
-/// those reads would become a write.
+/// How stale `last_seen_at` must be before a read bothers to refresh it. A page resolves its caller
+/// several times (its shell, each component it renders); without this grace each would be a write.
 const IDLE_REFRESH_GRACE: i64 = 60;
 
 async fn identity_from(inner: &Inner, token: &str) -> Option<Identity> {

@@ -4,6 +4,7 @@ use super::checks::render_err;
 use super::decode::Posted;
 use super::render;
 use super::widgets::{self, FieldV, Widget};
+use crate::authz::Caller;
 use crate::crud::engine::find;
 use crate::crud::{Cardinality, Column, Engine, Error, Result, ValidationErrors};
 use askama::Template;
@@ -153,7 +154,8 @@ impl<'a> RelationField<'a> {
         if !many {
             ids.truncate(1);
         }
-        let rel = widgets::Relations::new(&self.slug, headers);
+        let caller = Caller::new(headers);
+        let rel = widgets::Relations::new(&self.slug, &caller);
         let widget: Widget =
             widgets::relation(self.engine, &rel, &self.relation, &target, threshold, many, ids, None, None)
                 .await?;

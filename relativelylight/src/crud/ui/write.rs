@@ -6,7 +6,7 @@ use super::decode::{self, Posted};
 use super::render;
 use super::state::{Done, Mode, ViewState};
 use super::Outcome;
-use crate::authz::{Decision, Operation};
+use crate::authz::{Caller, Decision, Operation};
 use crate::crud::engine::find;
 use crate::crud::{
     Cardinality, Column, Conflict, ConflictKind, Engine, Error, ListQuery, Result, ValidationErrors,
@@ -53,11 +53,12 @@ pub(crate) struct Writes {
 pub(crate) async fn apply(
     s: &Surface<'_>,
     cols: &[Column],
-    headers: &HeaderMap,
+    caller: &Caller<'_>,
     client_ip: IpAddr,
     posted: &Posted,
     state: &ViewState,
 ) -> Result<(Outcome, Option<String>)> {
+    let headers = caller.headers();
     let op = Op::of(posted)?;
     if !s.engine.csrf_ok(headers, posted.one("_csrf")) {
         return Err(Error::Csrf);
@@ -65,7 +66,7 @@ pub(crate) async fn apply(
     if !op.offered(&s.writes) {
         return Err(Error::Forbidden);
     }
-    authorize(s.engine, op.operation(), s.slug, headers).await?;
+    authorize(s.engine, op.operation(), s.slug, caller).await?;
 
     let tz = Tz::from_headers(headers);
     // The one error that isn't an error: re-render the dialog with the messages and the operator's
@@ -468,9 +469,9 @@ pub(crate) async fn authorize(
     engine: &Engine,
     op: Operation,
     slug: &str,
-    headers: &HeaderMap,
+    caller: &Caller<'_>,
 ) -> Result<()> {
-    match engine.decide(slug, op, headers).await {
+    match engine.decide_for(slug, op, caller).await {
         Decision::Allow => Ok(()),
         Decision::NeedsLogin => Err(Error::Unauthorized),
         Decision::Denied => Err(Error::Forbidden),

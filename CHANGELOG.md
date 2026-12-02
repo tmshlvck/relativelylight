@@ -48,6 +48,15 @@ is easy to miss in a diff.
   `label_columns(["first_name", "last_name"], " ")` becomes
   `label_sql("{self}.first_name || ' ' || {self}.last_name")`; `coalesce` a nullable column
   ([MIGRATION-0.6.md §3](docs/MIGRATION-0.6.md#3-label_columns-is-gone-write-the-label-as-label_sql)).
+- **A gate is asked once per operation and resolves its caller once per render.**
+  `Authz::authorize(op, caller: &authz::Caller)` replaces `authorize(op, headers: &HeaderMap)`. A
+  render or a write builds one `Caller` and every gate it consults shares it: the built-in presets
+  resolve the session through the new `Auth::identify_caller`, which looks it up once per `Caller`
+  and `Auth`, and the engine keeps each gate's decision per model and operation. A table page used
+  to resolve its caller for each write control, each linked relation and each relation input. The
+  next render is a new `Caller`. **Upgrade:** a gate of your own takes `caller: &Caller<'_>`, reads
+  `caller.headers()` and calls `auth.identify_caller(caller)` in place of `auth.identify(headers)`
+  ([MIGRATION-0.6.md §4](docs/MIGRATION-0.6.md#4-a-gate-is-handed-a-caller-not-the-headers)).
 
 ### Added
 

@@ -21,7 +21,7 @@
 
 use super::fmt::{esc, esc_str, truncate, Fmt, FmtCtx, RowClass};
 use super::ui::{Admin, Form, Mode, Outcome, Picker, RelationField, Table, ViewState};
-use crate::authz::{Authz, Decision, Open, Operation};
+use crate::authz::{Authz, Caller, Decision, Open, Operation};
 use crate::crud::{
     Accessor, Cardinality, Column, Engine, EntityMeta, Error, FieldDisplay, ListQuery, LogicalType, Page,
     Result, RowItem, ValidationErrors,
@@ -359,7 +359,7 @@ struct Always(Decision);
 
 #[async_trait]
 impl Authz for Always {
-    async fn authorize(&self, _op: Operation, _headers: &HeaderMap) -> Decision {
+    async fn authorize(&self, _op: Operation, _: &Caller<'_>) -> Decision {
         self.0
     }
 }
@@ -369,7 +369,7 @@ struct ReadOnlyGate;
 
 #[async_trait]
 impl Authz for ReadOnlyGate {
-    async fn authorize(&self, op: Operation, _headers: &HeaderMap) -> Decision {
+    async fn authorize(&self, op: Operation, _: &Caller<'_>) -> Decision {
         if op.is_write() {
             Decision::Denied
         } else {
@@ -993,7 +993,7 @@ async fn an_edit_form_is_gated_on_update_not_create() {
     struct CreateOnly;
     #[async_trait]
     impl Authz for CreateOnly {
-        async fn authorize(&self, op: Operation, _h: &HeaderMap) -> Decision {
+        async fn authorize(&self, op: Operation, _: &Caller<'_>) -> Decision {
             match op {
                 Operation::Update => Decision::Denied,
                 _ => Decision::Allow,
@@ -1094,7 +1094,7 @@ async fn each_control_follows_its_own_operations_permission() {
     struct UpdateOnly;
     #[async_trait]
     impl Authz for UpdateOnly {
-        async fn authorize(&self, op: Operation, _h: &HeaderMap) -> Decision {
+        async fn authorize(&self, op: Operation, _: &Caller<'_>) -> Decision {
             match op {
                 Operation::Create | Operation::Delete => Decision::Denied,
                 _ => Decision::Allow,
@@ -2198,6 +2198,37 @@ fn engine_with_author_gate(author_gate: Arc<dyn Authz>) -> Engine {
     );
     e.picker_path("/pick");
     e
+}
+
+/// A gate that allows everything and counts what it was asked.
+#[derive(Default)]
+struct Counting(std::sync::Mutex<Vec<Operation>>);
+
+#[async_trait]
+impl Authz for Counting {
+    async fn authorize(&self, op: Operation, _: &Caller<'_>) -> Decision {
+        self.0.lock().unwrap().push(op);
+        Decision::Allow
+    }
+}
+
+#[tokio::test]
+async fn a_render_asks_each_gate_once_per_operation() {
+    let gate = Arc::new(Counting::default());
+    let e = engine_with_author_gate(gate.clone());
+    // The edit dialog asks the author gate from the relation's input, its "+ New" and its links.
+    let html = render(&Table::new(&e, "post"), &ViewState::from_query("edit=7")).await;
+    assert!(html.contains(r#"<option value="4">Grace</option>"#), "control: the gate was asked: {html}");
+    let asked: Vec<String> = gate.0.lock().unwrap().iter().map(|op| format!("{op:?}")).collect();
+    let n = asked.len();
+    let mut once = asked.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(once.len(), n, "each operation once: {asked:?}");
+
+    // The next render is another request, and asks again.
+    render(&Table::new(&e, "post"), &ViewState::from_query("edit=7")).await;
+    assert_eq!(gate.0.lock().unwrap().len(), 2 * n);
 }
 
 #[tokio::test]

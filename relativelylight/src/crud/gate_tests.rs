@@ -17,7 +17,7 @@
 use super::engine::{Accessor, Column, Engine, Error, ListQuery, Page, Result};
 use super::ui::{Form, Table, ViewState};
 use crate::auth::{migrate, Auth, UserReadGroupWrite};
-use crate::authz::{Authz, Decision, Operation};
+use crate::authz::{Authz, Caller, Decision, Operation};
 use axum::body::Body;
 use axum::http::{header, HeaderMap, Request};
 use sea_orm::Database;
@@ -126,7 +126,7 @@ impl Fixed {
 
 #[async_trait::async_trait]
 impl Authz for Fixed {
-    async fn authorize(&self, op: Operation, _headers: &HeaderMap) -> Decision {
+    async fn authorize(&self, op: Operation, _: &Caller<'_>) -> Decision {
         self.seen.lock().unwrap().push(op);
         self.decision
     }
@@ -330,7 +330,7 @@ async fn a_write_gate_alone_does_not_open_the_dialog_for_reading_a_row() {
     struct WriteOnly;
     #[async_trait::async_trait]
     impl Authz for WriteOnly {
-        async fn authorize(&self, op: Operation, _h: &HeaderMap) -> Decision {
+        async fn authorize(&self, op: Operation, _: &Caller<'_>) -> Decision {
             if op.is_write() {
                 Decision::Allow
             } else {

@@ -8,7 +8,7 @@ use super::{
     apply, authorize, banner, check_choices, check_fields, check_initial, check_widgets, csrf_token, render_err,
     renders, Outcome, Surface, Writes,
 };
-use crate::authz::Operation;
+use crate::authz::{Caller, Operation};
 use crate::crud::{Engine, Error, ListQuery, Result};
 use crate::time::Tz;
 use askama::Template;
@@ -237,8 +237,14 @@ impl<'a> Form<'a> {
     /// `state` carries a rejected write's messages; [`ViewState::default`] is a fresh form. A
     /// `?saved=1` in your redirect target shows the saved message.
     pub async fn render_for(&self, headers: &HeaderMap, state: &ViewState) -> Result<String> {
+        self.render_in(&Caller::new(headers), state).await
+    }
+
+    /// [`render_for`](Form::render_for) for a caller a [`Picker`](super::Picker) already asked about.
+    pub(super) async fn render_in(&self, caller: &Caller<'_>, state: &ViewState) -> Result<String> {
+        let headers = caller.headers();
         let op = if self.edit_id.is_some() { Operation::Update } else { Operation::Create };
-        authorize(self.engine, op, &self.slug, headers).await?;
+        authorize(self.engine, op, &self.slug, caller).await?;
         let cols = self.engine.columns(&self.slug)?;
         check_widgets(&self.slug, &cols)?;
         check_fields(&self.slug, &cols, &self.fields, &self.omit, &[], self.edit_id.is_none())?;
@@ -257,7 +263,7 @@ impl<'a> Form<'a> {
             row.as_ref(),
             state,
             &tz,
-            &widgets::Relations::new(&self.slug, headers),
+            &widgets::Relations::new(&self.slug, caller),
             &widgets::Presets { initial: &self.initial, choices: &self.choices, ..Default::default() },
         )
         .await?;
@@ -300,7 +306,18 @@ impl<'a> Form<'a> {
         body: &[u8],
         state: &ViewState,
     ) -> Result<Outcome> {
-        let posted = Posted::read(headers, body)?;
+        self.submit_in(&Caller::new(headers), client_ip, body, state).await
+    }
+
+    /// [`submit`](Form::submit) for a caller a [`Picker`](super::Picker) already asked about.
+    pub(super) async fn submit_in(
+        &self,
+        caller: &Caller<'_>,
+        client_ip: IpAddr,
+        body: &[u8],
+        state: &ViewState,
+    ) -> Result<Outcome> {
+        let posted = Posted::read(caller.headers(), body)?;
         if let Some(id) = &self.edit_id {
             if posted.one("_id") != Some(id.as_str()) {
                 return Err(Error::BadRequest(format!(
@@ -328,7 +345,7 @@ impl<'a> Form<'a> {
                 import: false,
             },
         };
-        match apply(&surface, &cols, headers, client_ip, &posted, state).await? {
+        match apply(&surface, &cols, caller, client_ip, &posted, state).await? {
             (Outcome::Done(_), key) => Ok(Outcome::Done(match &self.redirect {
                 Some(url) => crate::urlform::fill_id(url, key.as_deref().unwrap_or_default()),
                 None => "?saved=1".to_string(),
