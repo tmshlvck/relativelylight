@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 /// Deletes and imports report; a create or an update doesn't, because the redirect already lands on
 /// the row that changed (`#row-7`) and an alert on every save is noise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Done {
     /// Rows removed by a per-row, selected, or "all matching" delete.
     Deleted(u64),
@@ -66,6 +67,7 @@ impl Done {
 
 /// What the page is showing: the list, or the list with a dialog open on top of it.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Mode {
     #[default]
     List,

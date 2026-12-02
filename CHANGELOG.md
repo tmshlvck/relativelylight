@@ -57,6 +57,8 @@ is easy to miss in a diff.
   next render is a new `Caller`. **Upgrade:** a gate of your own takes `caller: &Caller<'_>`, reads
   `caller.headers()` and calls `auth.identify_caller(caller)` in place of `auth.identify(headers)`
   ([MIGRATION-0.6.md §4](docs/MIGRATION-0.6.md#4-a-gate-is-handed-a-caller-not-the-headers)).
+- **`crud::Mode` and `crud::Done` are `#[non_exhaustive]`**: each has grown with a new dialog or
+  report, and will again. **Upgrade:** a `match` on either gains a wildcard arm.
 
 ### Added
 
