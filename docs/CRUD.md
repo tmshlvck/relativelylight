@@ -1772,30 +1772,17 @@ hand-written forms and multi-step workflows.
 
 Register a [`WriteObserver`](../relativelylight/src/observe.rs) with `Engine::on_write` to be notified after every
 **committed** write (create / update / delete / bulk-delete) through the engine — the hook for audit
-logging. Each write handler fires a `WriteEvent` carrying the change *and* the request context:
+logging. Each write fires a `WriteEvent` carrying the change (`op`, `entity`, `key`, `before`,
+`before_rows`, `after`) *and* the request context (`source`, `actor`, `headers`, `client_ip`); the
+fields are documented on the type.
 
 ```rust
-pub struct WriteEvent<'a> {
-    pub source: &'static str,   // "autocrud" here (an `auth` handler names itself too)
-    pub op: Operation,          // Create | Update | Delete
-    pub entity: &'a str,        // slug, e.g. "post"
-    pub key: Option<String>,    // pk (None for a bulk delete)
-    pub before: Option<Value>,  // the row before an update; else None
-    pub before_rows: &'a [Value], // every row a delete removed: 1 for a single, N for a bulk, else empty
-    pub after: Option<Value>,   // the row after a create or an update; None on a delete
-    pub actor: Option<&'a str>, // the username, from `auth`'s own events; None from crud
-    pub headers: &'a HeaderMap, // resolve the actor (auth.identify) when `actor` is None
-    pub client_ip: IpAddr,        // the caller, already resolved by middleware::resolve_real_ip
-}
-
-let mut crud = Crud::new(db);
-crud.register(post_mm, gate);
-let mut engine = crud.into_engine();
+let mut engine = crud.into_engine();      // after registering the models
 engine.on_write(my_audit_sink.clone());   // Arc<dyn WriteObserver>
 ```
 
-Notes: the observer runs **after commit** (a failed write fires nothing); `before` on update is a
-best-effort pre-fetch.
+The observer runs **after commit** (a failed write fires nothing); `before`, the row before an
+update, is a best-effort pre-fetch.
 
 **A delete's rows are `before_rows`**, with **one shape for all three delete paths**: one element for
 a per-row delete, `N` for a bulk one (which names no single row, so its `key` is `None`), empty for
@@ -1809,9 +1796,9 @@ The library provides only the hook. The app owns the audit table, takes the acto
 resolves it from `headers` (`auth.identify`), and handles retention. `auth`'s events always carry
 `actor`: a self-service password change rotates the session before its event fires, so its headers
 no longer identify anyone. `crud`'s are `None`, since the gate resolved the caller. The address
-arrives already resolved. Hand the same `Arc` to `Auth::on_write` ([AUTH.md](AUTH.md)) and one sink
-sees both surfaces: `source` tells them apart (`autocrud` here, `auth-profile` and `auth-admin`
-there). Times are UTC `i64` seconds ([TIME.md](TIME.md)).
+arrives already resolved. Hand the same `Arc` to `Auth::on_write` and one sink sees both surfaces,
+`source` telling them apart (`autocrud` here; `auth`'s events are listed in
+[AUTH.md §5d](AUTH.md#5d-write-observer--audit-hook)). Times are UTC `i64` seconds ([TIME.md](TIME.md)).
 
 **Your own writes, into the same sink.** A write your own handler makes (an API endpoint taking an
 API key, a hand-written form) is reported with `WriteEvent::new` and its builders, so one audit trail

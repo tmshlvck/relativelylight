@@ -1,28 +1,9 @@
-//! Write-observer hook — the seam for **audit logging**. **Always compiled** (needs only `http` +
-//! `serde_json` + `async-trait`), so both `crud` and `auth` can fire events in any build.
-//!
-//! An audit record needs two things that live in different layers: *what changed* (old/new row data,
-//! known at the data layer) and *who/how* (the authenticated user, auth type, client IP — known only
-//! at the HTTP layer). Neither SeaORM's `ActiveModelBehavior` nor a plain tower layer sees both. So
-//! the library fires a [`WriteEvent`] at the points that do — each `crud` write handler and each
-//! mutating `auth` handler — carrying the change **and** the request context ([`headers`] +
-//! [`client_ip`]). The app registers one [`WriteObserver`] (via `Engine::on_write` / `Auth::on_write`),
-//! takes the actor from [`actor`](WriteEvent::actor) or resolves it itself
-//! (`auth.identify(ev.headers)`), and persists a row in its own audit
-//! table. The address arrives **already resolved** — see
-//! [`middleware::resolve_real_ip`](crate::middleware::resolve_real_ip) — so every audit row names the
-//! same client the lockout and the access log did.
-//!
-//! [`headers`]: WriteEvent::headers
-//! [`client_ip`]: WriteEvent::client_ip
-//!
-//! **Errors the caller must not see** go to a second sink, [`ErrorObserver`]. Where answering
-//! honestly would leak something — a login that failed because the database did, not the password —
-//! the crate answers as if nothing went wrong *there* and hands the real error to the app instead.
-//!
-//! **Times are UTC.** The library stores/returns timestamps as `i64` Unix seconds (UTC); an audit
-//! sink should do the same. (Presenting them in the viewer's local/preferred timezone is a frontend
-//! concern — see `docs/TIME.md`.)
+//! Write-observer hook — the seam for **audit logging**. An audit record needs *what changed* (known
+//! at the data layer) and *who and from where* (known only at the HTTP layer), so the crate fires a
+//! [`WriteEvent`] where both are known — each `crud` write and each mutating `auth` handler — to the
+//! [`WriteObserver`] an app registers with `Engine::on_write` / `Auth::on_write`. Errors a caller must
+//! not see (a login that failed because the database did) go to the second sink, [`ErrorObserver`].
+//! Guide: `docs/CRUD.md` → *Write observer*, and `docs/AUTH.md` §5d for `auth`'s events.
 
 use crate::authz::Operation;
 use async_trait::async_trait;

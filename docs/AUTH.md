@@ -437,9 +437,9 @@ viewer's timezone is a frontend concern (see [docs/TIME.md](TIME.md)).
 
 ## 5d. Write observer — audit hook
 
-`auth` fires the shared [`WriteObserver`](../relativelylight/src/observe.rs)
-([CRUD.md](CRUD.md#write-observer-audit)) from its own writes, which happen outside the `crud`
-engine:
+`auth` fires the shared [`WriteObserver`](../relativelylight/src/observe.rs) from its own writes,
+which happen outside the `crud` engine. What an event carries, and how a sink reads it, is
+[CRUD.md → Write observer](CRUD.md#write-observer-audit); `auth`'s events are:
 
 | Action | `source` |
 |---|---|
@@ -451,9 +451,7 @@ engine:
 | a manager turning someone's 2FA off: `{"by": "<manager>", "totp_enabled": false}` | `auth-admin` |
 | a completed sign-in, by any way in: `{"signed_in": "password+totp"}` on `auth_user`, the session's method (§5m) | `auth-login` |
 
-Each event carries the headers, the resolved `client_ip`, **`actor`** (the username who acted — read
-it rather than calling `identify`, since a password change has already rotated the caller's session),
-and an `after` (for a delete, `before_rows`) describing what changed with no secret in it
+Each carries **`actor`**, and describes what changed with no secret in it
 (`{"password_changed": true}`). A sign-in fires once, when it completes: the password step of a 2FA
 account is not one yet, and a refused attempt fires nothing (the lockout counters and the error
 observer hold those). Share one `Arc` with `Engine::on_write` so a single sink covers both:
@@ -464,9 +462,6 @@ let auth = Auth::new(db.clone(), lockout).on_write(audit.clone());
 let mut engine = crud.into_engine();     // after registering the models
 engine.on_write(audit.clone());
 ```
-
-The app owns the audit table and its retention. [`examples/audit`](../examples/audit/src/main.rs)
-prints a line per committed write next to a request log built on the same `RealIp`.
 
 **Errors the login hides** go to a second sink, `Auth::on_error`
 ([`ErrorObserver`](../relativelylight/src/observe.rs)). A database failure during sign-in — the
