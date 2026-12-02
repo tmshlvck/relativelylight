@@ -76,6 +76,10 @@ is easy to miss in a diff.
   `FieldDisplay::{tag, is_datetime, fits}` and `LogicalType::is_text`. They served the crate's own
   write path and renderer. `crud::parse_decimal` and `crud::parse_date` stay. **Upgrade:** none
   expected; an app that used one copies its few lines.
+- **`ImportReport` loses `failed`**, which was always `errors.len()`; `created` and `updated` are
+  `u64`, as `BatchApplied` counts them, and `ImportReport` / `ImportError` are `#[non_exhaustive]`.
+  The import's write event (`WriteEvent::after`) carries the report without `failed` too.
+  **Upgrade:** `report.failed` → `report.errors.len()`.
 
 ### Added
 

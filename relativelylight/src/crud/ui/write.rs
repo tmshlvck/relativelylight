@@ -9,7 +9,7 @@ use super::Outcome;
 use crate::authz::{Caller, Decision, Operation};
 use crate::crud::engine::find;
 use crate::crud::{
-    Cardinality, Column, Conflict, ConflictKind, Engine, Error, ListQuery, Result, ValidationErrors,
+    Cardinality, Column, Conflict, ConflictKind, Engine, Error, ImportReport, ListQuery, Result, ValidationErrors,
 };
 use crate::time::Tz;
 use http::HeaderMap;
@@ -129,7 +129,7 @@ pub(crate) async fn apply(
                 },
                 None => posted.one("csv").unwrap_or("").to_string(),
             };
-            let report = import_csv(s, cols, &text, &tz).await?;
+            let report = crate::crud::csv_io::import_pinned(s.engine, s.slug, cols, &text, &tz, &s.pins).await?;
             // The import is all-or-nothing, so a file with bad rows applied *nothing* — say so, in
             // the dialog, with the text still in it. Redirecting to an unchanged list would look
             // like the import had worked.
@@ -141,12 +141,9 @@ pub(crate) async fn apply(
                 return Ok((Outcome::Invalid(state.with_rejection(errors, values, Mode::Import)), None));
             }
             Applied {
-                done: Some(Done::Imported {
-                    created: report.get("created").and_then(Value::as_u64).unwrap_or(0),
-                    updated: report.get("updated").and_then(Value::as_u64).unwrap_or(0),
-                }),
+                done: Some(Done::Imported { created: report.created, updated: report.updated }),
                 before: None,
-                after: Some(report),
+                after: serde_json::to_value(&report).ok(),
                 key: None,
                 gone: Vec::new(),
             }
@@ -399,24 +396,16 @@ fn csv_text(bytes: &[u8]) -> std::result::Result<String, String> {
 
 /// A CSV import's per-row failures as messages for the dialog's banner, or `None` if it applied.
 /// Each carries the 1-based line, so a spreadsheet is fixed once rather than per re-upload.
-fn import_rejection(report: &Value) -> Option<ValidationErrors> {
-    let failed = report.get("failed").and_then(Value::as_u64).unwrap_or(0);
-    if failed == 0 {
+fn import_rejection(report: &ImportReport) -> Option<ValidationErrors> {
+    if report.errors.is_empty() {
         return None;
     }
     let mut errors = ValidationErrors::new();
-    errors.general(format!("{failed} row(s) rejected — nothing was imported."));
-    for e in report.get("errors").and_then(Value::as_array).into_iter().flatten() {
-        let row = e.get("row").and_then(Value::as_u64).unwrap_or(0);
-        let message = e.get("message").and_then(Value::as_str).unwrap_or("invalid");
-        errors.general(format!("line {row}: {message}"));
+    errors.general(format!("{} row(s) rejected — nothing was imported.", report.errors.len()));
+    for e in &report.errors {
+        errors.general(format!("line {}: {}", e.row, e.message));
     }
     Some(errors)
-}
-
-async fn import_csv(s: &Surface<'_>, cols: &[Column], text: &str, tz: &Tz) -> Result<Value> {
-    let report = crate::crud::csv_io::import_pinned(s.engine, s.slug, cols, text, tz, &s.pins).await?;
-    serde_json::to_value(&report).map_err(|e| Error::Backend(e.to_string()))
 }
 
 /// The operations a posted body can ask for. `_del=<id>` is its own key rather than an `_op` value

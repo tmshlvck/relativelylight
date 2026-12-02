@@ -2227,7 +2227,7 @@ mod nullable_tests {
 
         let good = "title\nalpha\nbeta\n";
         let report = crate::crud::import_csv(&engine, "stamped", &cols, good, &Tz::UTC).await.expect("import");
-        assert_eq!((report.created, report.updated, report.failed), (2, 0, 0));
+        assert_eq!((report.created, report.updated, report.errors.len()), (2, 0, 0));
         assert_eq!(stamped_count(&db).await, 2);
 
         // Now a file whose *second* data line updates a row that doesn't exist. The first line is a
@@ -2238,7 +2238,7 @@ mod nullable_tests {
         let bad = "id,title\n1,ALPHA\n999,ghost\n";
         let report = crate::crud::import_csv(&engine, "stamped", &cols, bad, &Tz::UTC).await.expect("import ran");
         assert_eq!((report.created, report.updated), (0, 0), "nothing applied");
-        assert_eq!(report.failed, 1);
+        assert_eq!(report.errors.len(), 1);
         assert_eq!(report.errors[0].row, 3, "1-based line, header counted");
         assert_eq!(report.errors[0].message, "not found");
         assert_eq!(stamped_count(&db).await, 2, "no rows added");

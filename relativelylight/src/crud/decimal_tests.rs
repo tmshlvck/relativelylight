@@ -416,7 +416,7 @@ async fn exercise(db: DatabaseConnection) {
         .await
         .unwrap();
     assert_eq!(
-        (report.updated, report.failed),
+        (report.updated, report.errors.len()),
         (4, 0),
         "{:?}",
         report.errors
@@ -432,7 +432,7 @@ async fn exercise(db: DatabaseConnection) {
         .await
         .unwrap();
     assert_eq!(
-        (report.created, report.failed),
+        (report.created, report.errors.len()),
         (1, 0),
         "{:?}",
         report.errors
@@ -455,7 +455,7 @@ async fn exercise(db: DatabaseConnection) {
     let report = csv_io::import_csv(&e, SLUG, &cols, bad, &Tz::UTC)
         .await
         .unwrap();
-    assert_eq!(report.failed, 2, "{:?}", report.errors);
+    assert_eq!(report.errors.len(), 2, "{:?}", report.errors);
     assert!(
         report.errors[0]
             .message

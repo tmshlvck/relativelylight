@@ -23,16 +23,18 @@ use crate::time::Tz;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-/// Summary of an import run. All-or-nothing: either every row applied, or `errors` says why none did.
+/// Summary of an import run. All-or-nothing: either every row applied, or `errors` says why none did
+/// (and `created` / `updated` are 0).
 #[derive(Debug, Default, Serialize)]
+#[non_exhaustive]
 pub struct ImportReport {
-    pub created: usize,
-    pub updated: usize,
-    pub failed: usize,
+    pub created: u64,
+    pub updated: u64,
     pub errors: Vec<ImportError>,
 }
 
 #[derive(Debug, Serialize)]
+#[non_exhaustive]
 pub struct ImportError {
     /// 1-based line in the CSV (the header is line 1, so data rows start at 2).
     pub row: usize,
@@ -42,12 +44,11 @@ pub struct ImportError {
 impl ImportReport {
     /// Record that data row `i` (0-based) failed: the header is line 1, so it is line `i + 2`.
     fn fail(&mut self, i: usize, message: String) {
-        self.failed += 1;
         self.errors.push(ImportError { row: i + 2, message });
     }
 
     fn has_failed(&self) -> bool {
-        self.failed > 0
+        !self.errors.is_empty()
     }
 }
 
@@ -165,8 +166,8 @@ pub(crate) async fn import_pinned(
 
     match engine.write_batch(slug, rows).await {
         Ok(applied) => {
-            report.created = applied.created as usize;
-            report.updated = applied.updated as usize;
+            report.created = applied.created;
+            report.updated = applied.updated;
         }
         Err(Error::BatchRejected(bad)) => {
             for (i, e) in bad {

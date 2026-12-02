@@ -166,14 +166,14 @@ async fn a_csv_cell_means_what_a_form_input_does() {
     let file = csv_io::export_csv(&e, "contact", &cols, &ListQuery::default(), &Tz::UTC).await.unwrap();
     assert!(file.contains("+420 123 456 789"), "{file}");
     let report = csv_io::import_csv(&e, "contact", &cols, &file, &Tz::UTC).await.unwrap();
-    assert_eq!((report.updated, report.failed), (1, 0), "{:?}", report.errors);
+    assert_eq!((report.updated, report.errors.len()), (1, 0), "{:?}", report.errors);
     assert_eq!(stored(&db).await, json!({"nickname": "ada", "rank": 3, "phone": "420123456789"}));
 
     // Blank cells: a nullable number is cleared, as a blank form input clears it — the import used to
     // leave it alone — and a nullable text follows `blank_is_null`.
     let blanked = "id,name,nickname,rank,phone\n1,Ada,,,420123456789\n";
     let report = csv_io::import_csv(&e, "contact", &cols, blanked, &Tz::UTC).await.unwrap();
-    assert_eq!(report.failed, 0, "{:?}", report.errors);
+    assert_eq!(report.errors.len(), 0, "{:?}", report.errors);
     assert_eq!(stored(&db).await, json!({"nickname": null, "rank": null, "phone": "420123456789"}));
 
     // Positive control for the form path: the same blanks, typed.
@@ -499,11 +499,11 @@ async fn dates_are_written_in_one_form_and_instants_as_seconds() {
         assert!(file.contains("2026-11-06") && file.contains("2026-02-28"), "{file}");
         let before = (stored(1).await, stored(2).await);
         let report = csv_io::import_csv(&e, "dated", &cols, &file, &Tz::UTC).await.unwrap();
-        assert_eq!((report.updated, report.failed), (2, 0), "{:?}", report.errors);
+        assert_eq!((report.updated, report.errors.len()), (2, 0), "{:?}", report.errors);
         assert_eq!((stored(1).await, stored(2).await), before, "the round trip changes nothing");
         let bad = "id,issued_on\n1,5.11.2026\n";
         let report = csv_io::import_csv(&e, "dated", &cols, bad, &Tz::UTC).await.unwrap();
-        assert_eq!(report.failed, 1, "{:?}", report.errors);
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
         assert!(report.errors[0].message.contains("YYYY-MM-DD"), "{:?}", report.errors);
         assert_eq!(stored(1).await, before.0, "and nothing was written");
     }
