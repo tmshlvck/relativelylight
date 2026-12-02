@@ -1,5 +1,7 @@
-//! `relativelylight::net` — the **address vocabulary** shared by everything that handles a client IP:
-//! canonicalization (`canonical`, `canonical_net`) and CIDR matching (`parse_nets`, `in_nets`).
+//! `relativelylight::net` — the **address vocabulary** shared by everything that handles a client IP.
+//! Public is [`parse_nets`](crate::net::parse_nets), which turns an app's CIDR strings into the networks
+//! [`Lockout::whitelist`](crate::auth::lockout::Lockout::whitelist) takes; canonicalization and
+//! matching are the crate's.
 //!
 //! Deliberately no *policy* — resolving "who is calling" is
 //! [`middleware::resolve_real_ip`](crate::middleware::resolve_real_ip)'s job, and it lives there because
@@ -17,7 +19,7 @@ use std::net::IpAddr;
 /// Normalize an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) to plain IPv4; anything else unchanged.
 /// A dual-stack listener reports IPv4 clients in the mapped form, so without this the same client can
 /// end up under two different keys depending on how the server was bound.
-pub fn canonical(ip: IpAddr) -> IpAddr {
+pub(crate) fn canonical(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
             Some(v4) => IpAddr::V4(v4),
@@ -29,15 +31,11 @@ pub fn canonical(ip: IpAddr) -> IpAddr {
 
 /// Parse CIDR strings into networks, skipping anything unparseable. A bare address is accepted as a
 /// single host (`/32` or `/128`), and IPv4-mapped IPv6 networks are canonicalized to IPv4 — so a rule
-/// written either way matches a client resolved either way (see [`canonical_net`]).
+/// written either way matches a client resolved either way.
 ///
 /// ```
-/// use relativelylight::net::{in_nets, parse_nets};
-/// let nets = parse_nets(&["10.0.0.0/8".into(), "2001:db8::/32".into(), "::ffff:192.0.2.0/120".into()]);
-/// assert!(in_nets(&nets, "10.9.9.9".parse().unwrap()));
-/// assert!(in_nets(&nets, "2001:db8::1".parse().unwrap()));
-/// assert!(in_nets(&nets, "192.0.2.5".parse().unwrap()), "mapped rule, plain client");
-/// assert!(!in_nets(&nets, "192.168.1.1".parse().unwrap()));
+/// use relativelylight::{auth::lockout::Lockout, net::parse_nets};
+/// let lockout = Lockout::default().whitelist(parse_nets(&["10.0.0.0/8".into(), "2001:db8::/32".into()]));
 /// ```
 pub fn parse_nets(cidrs: &[String]) -> Vec<IpNet> {
     cidrs
@@ -54,7 +52,7 @@ pub fn parse_nets(cidrs: &[String]) -> Vec<IpNet> {
 
 /// Whether `ip` falls in any of `nets`. The address is canonicalized first, so an IPv4 client reported
 /// as `::ffff:a.b.c.d` still matches an IPv4 rule.
-pub fn in_nets(nets: &[IpNet], ip: IpAddr) -> bool {
+pub(crate) fn in_nets(nets: &[IpNet], ip: IpAddr) -> bool {
     let ip = canonical(ip);
     nets.iter().any(|n| n.contains(&ip))
 }
@@ -62,7 +60,7 @@ pub fn in_nets(nets: &[IpNet], ip: IpAddr) -> bool {
 /// The rule-side counterpart of [`canonical`]: an IPv4-mapped IPv6 network (`::ffff:a.b.c.d/N`, N≥96)
 /// becomes the equivalent IPv4 network (`/N-96`). Genuine IPv6 networks are untouched. Without this, a
 /// rule written in mapped form would never match a client whose address was canonicalized to IPv4.
-pub fn canonical_net(net: IpNet) -> IpNet {
+pub(crate) fn canonical_net(net: IpNet) -> IpNet {
     if let IpNet::V6(v6) = net {
         if let Some(v4) = v6.addr().to_ipv4_mapped() {
             if v6.prefix_len() >= 96 {

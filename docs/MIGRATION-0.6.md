@@ -260,7 +260,16 @@ an update.
 **What can break:** an observer that read `ev.before` for a delete reads `ev.before_rows`
 (`[row]` for a single one), and one that read `after["deleted"]` reads `before_rows.len()`.
 
-## 13. New: labels from other tables, and `Crud::check`
+## 13. `net` keeps `parse_nets`; `bearer_token` has one path
+
+`net::canonical`, `net::canonical_net` and `net::in_nets` are the crate's own now: an app's only
+use for `net` is `parse_nets`, to build `Lockout::whitelist`. `auth::api_key::bearer_token` is
+`auth::bearer_token`, the path the guides always used.
+
+**What can break:** an import of the removed `net` functions (match addresses yourself, or let the
+lockout whitelist do it), or of `auth::api_key::bearer_token` (import `auth::bearer_token`).
+
+## 14. New: labels from other tables, and `Crud::check`
 
 Nothing to change for this one, but it is what 0.6 offers where an app worked around labels before:
 

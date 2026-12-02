@@ -86,7 +86,18 @@ use sea_orm::{
     EntityTrait, IntoActiveModel, QueryFilter, Schema, Set,
 };
 
-pub use api_key::bearer_token;
+
+/// `Authorization: Bearer <token>` → the token. The scheme is matched case-insensitively (RFC 7235);
+/// `None` without the header, with another scheme, or with an empty token.
+pub fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let v = headers
+        .get(axum::http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?;
+    let (scheme, token) = v.split_once(' ')?;
+    let token = token.trim();
+    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
+}
 
 const DEFAULT_COOKIE: &str = "rl_session";
 /// Where [`Auth::routes`] serves the login form. Fixed, like every path of the module (AUTH.md §1).

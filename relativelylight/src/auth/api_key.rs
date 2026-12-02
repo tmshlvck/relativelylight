@@ -298,18 +298,6 @@ pub fn meta_model() -> crate::crud::MetaModel<entity::Entity> {
     m
 }
 
-/// `Authorization: Bearer <token>` → the token. The scheme is matched case-insensitively (RFC 7235);
-/// `None` without the header, with another scheme, or with an empty token.
-pub fn bearer_token(headers: &HeaderMap) -> Option<&str> {
-    let v = headers
-        .get(axum::http::header::AUTHORIZATION)?
-        .to_str()
-        .ok()?;
-    let (scheme, token) = v.split_once(' ')?;
-    let token = token.trim();
-    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
-}
-
 /// What [`Auth::identify_key`](super::Auth::identify_key) does.
 pub(super) async fn identify(
     inner: &Inner,
@@ -604,7 +592,7 @@ impl Auth {
     /// which key it was. `ip` is the caller's address
     /// ([`RealIp`](crate::middleware::RealIp)), the only thing a failure can be counted against.
     ///
-    /// The app reads the token from the request — [`bearer_token`] for
+    /// The app reads the token from the request — [`bearer_token`](crate::auth::bearer_token) for
     /// `Authorization: Bearer`, or a header of its own — and this verifies it:
     ///
     /// ```ignore
@@ -653,6 +641,7 @@ mod tests {
 
     #[test]
     fn bearer_token_reads_only_a_non_empty_bearer_credential() {
+        use crate::auth::bearer_token;
         let h = |v: &str| {
             let mut h = HeaderMap::new();
             h.insert(axum::http::header::AUTHORIZATION, v.parse().unwrap());

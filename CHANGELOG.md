@@ -129,6 +129,10 @@ is easy to miss in a diff.
   delete `before` and `after` are `None`, from `crud` and `auth` alike. **Upgrade:** read
   `before_rows` (and `before_rows.len()` for the count)
   ([MIGRATION-0.6.md §12](docs/MIGRATION-0.6.md#12-a-deletes-rows-are-only-in-writeeventbefore_rows)).
+- **`net` exports only `parse_nets`, and `bearer_token` is only `auth::bearer_token`.**
+  `net::{canonical, canonical_net, in_nets}` are crate-private, and the second path
+  `auth::api_key::bearer_token` is gone. **Upgrade:** import `auth::bearer_token`
+  ([MIGRATION-0.6.md §13](docs/MIGRATION-0.6.md#13-net-keeps-parse_nets-bearer_token-has-one-path)).
 
 ### Added
 
