@@ -1,4 +1,5 @@
-//! **Upgrading an existing database to 0.5's `auth` schema** — see `docs/MIGRATION-0.5.md` §3.
+//! **Upgrading an existing database to 0.5's `auth` schema** — see MIGRATION-0.5.md §3, in the v0.5.0 tag
+//! (<https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md>).
 //!
 //! A database created before 0.5 lacks three tables and six columns. [`migrate`](crate::auth::migrate)
 //! creates missing tables but never alters one, so the columns need a migration step of the app's own,

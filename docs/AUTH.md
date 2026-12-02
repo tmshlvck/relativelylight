@@ -1122,7 +1122,7 @@ was last set) and `must_change_password` (someone other than the owner set it).
 
 **Schema.** `password_changed_at`, `must_change_password` and the session's method are among 0.5's
 upgrade statements (`auth::upgrade`,
-[MIGRATION-0.5.md](MIGRATION-0.5.md#3-new-auth-columns-and-tables)).
+[MIGRATION-0.5.md](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#3-new-auth-columns-and-tables)).
 
 ## 6. authz — the gate
 

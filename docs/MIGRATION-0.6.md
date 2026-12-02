@@ -1,7 +1,8 @@
 # Upgrading from 0.5 to 0.6
 
-Not released yet: this lists the upgrade steps for what is under **Unreleased** in
-[CHANGELOG.md](../CHANGELOG.md).
+Released as **0.6.0** on 2026-12-02. [CHANGELOG.md](../CHANGELOG.md) has the full list of changes.
+Upgrading from an older release, go through 0.5 first with the guides in that release's tag
+([0.5](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md), [0.4](https://github.com/tmshlvck/relativelylight/blob/v0.4.3/docs/MIGRATION-0.4.md)).
 
 ## 1. A `NUMERIC` column is an exact decimal
 

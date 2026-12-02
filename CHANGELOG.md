@@ -11,6 +11,8 @@ is easy to miss in a diff.
 
 ## Unreleased
 
+## [0.6.0] — 2026-12-02
+
 ### Changed (breaking)
 
 - **A `NUMERIC` / `DECIMAL` column is exact** ([CRUD.md → Money](docs/CRUD.md#money)). It was read
@@ -208,13 +210,13 @@ is easy to miss in a diff.
   `picker_threshold`, `picker_create` and `picker_view`. The free `auth::prune(&db, &lockout)` is gone (`Auth::prune`
   also sees the idle clock), and so is `ViewState::mode()` (read `state.mode`). **Upgrade:** set the
   settings after `crud.into_engine()`
-  ([MIGRATION-0.5.md §17](docs/MIGRATION-0.5.md#17-one-way-to-each-setting)).
+  ([MIGRATION-0.5.md §17](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#17-one-way-to-each-setting)).
 - **Everything in `crud` is imported from `crud::`.** The submodules `seaorm`, `engine`, `ui`, `fmt`
   and `csv_io` are private and their items re-exported flat, so one `use` line sets up an admin
   ([DESIGN.md → crud](docs/DESIGN.md#crud)); `csv_io::export` / `import` are `crud::export_csv` /
   `import_csv`. The items are unchanged. **Upgrade:** replace `crud::seaorm::`, `crud::engine::`
   and `crud::ui::` with `crud::`
-  ([MIGRATION-0.5.md §16](docs/MIGRATION-0.5.md#16-import-everything-from-crud)).
+  ([MIGRATION-0.5.md §16](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#16-import-everything-from-crud)).
 - **Only `sso`, `passkeys` and `files` are features.** The engine, the admin UI, CSV, timezones,
   `auth`, the regex and base64 validators, the CSRF token and the axum plumbing are always compiled:
   an admin of structured data needs all of it, and its users live in the database it shows
@@ -222,7 +224,7 @@ is easy to miss in a diff.
   `auth`, `axum`, `csrf`, `validate-regex` and `validate-base64` are removed, and there are no
   defaults. **Upgrade:** keep only `"sso"`, `"passkeys"` and `"files"` in `features` and drop
   `default-features = false`
-  ([MIGRATION-0.5.md §15](docs/MIGRATION-0.5.md#15-only-sso-passkeys-and-files-are-features)).
+  ([MIGRATION-0.5.md §15](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#15-only-sso-passkeys-and-files-are-features)).
 - **A row's page and the row class belong to the model**
   ([CRUD.md → The entity as a whole](docs/CRUD.md#entity-wide-settings)):
   `MetaModel::view_path(template)` replaces `Table::detail_href`, one setting for each table's View
@@ -230,7 +232,7 @@ is easy to miss in a diff.
   the entity uses it, and the closure takes `&RowCtx` (row and request headers) and returns
   `Option<String>`. An app with its own `Accessor` reports them from the new `Accessor::meta` as an
   `EntityMeta`; `Engine::meta(slug)` reads them. **Upgrade:**
-  [MIGRATION-0.5.md §14](docs/MIGRATION-0.5.md#14-entity-wide-settings-move-to-the-model).
+  [MIGRATION-0.5.md §14](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#14-entity-wide-settings-move-to-the-model).
 - **Display formatters belong to the field**
   ([CRUD.md → Display formatters](docs/CRUD.md#display-formatters--how-a-field-is-shown)):
   `MetaField::format_cell` / `format_view` replace `Table::format_cell` / `format_view`. Declared
@@ -240,7 +242,7 @@ is easy to miss in a diff.
   zone) instead of `(value, row)`. `esc`, `esc_str` and `truncate` are imported from `crud::`. `auth::user::meta_model` links an account's id to its credentials page itself, with
   `target="_top"`. CRUD.md shows how to link a row to
   the app's own page through its identifier. **Upgrade:**
-  [MIGRATION-0.5.md §13](docs/MIGRATION-0.5.md#13-display-formatters-move-to-the-field-the-picker-threshold-to-the-relation).
+  [MIGRATION-0.5.md §13](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#13-display-formatters-move-to-the-field-the-picker-threshold-to-the-relation).
 - **The picker threshold belongs to the relation**: `MetaRelation::picker_threshold(n)`, with the
   app-wide default `Engine::picker_threshold(n)` (50), replace `Table`, `Form` and
   `RelationField::picker_threshold`, so every form that edits a relation decides the same way.
@@ -253,7 +255,7 @@ is easy to miss in a diff.
   lists (`zones`, `all_zones`, `unknown_zones`, `zones_default`, `zones_all`, `Tz::known`) and the
   exclusions (`EXCLUDED`, `is_excluded`). **Upgrade:** inline `time::JS` in every page, drop your
   timezone route, render with `time::picker(&tz)`
-  ([MIGRATION-0.5.md §12](docs/MIGRATION-0.5.md#12-the-timezone-picker-is-a-script)). The examples
+  ([MIGRATION-0.5.md §12](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#12-the-timezone-picker-is-a-script)). The examples
   serve the relation picker at `/_rl/pick`, plumbing under one prefix
   ([APP.md → Your URL namespace](docs/APP.md#your-url-namespace)).
 - **SSO accounts re-authenticate through their provider**
@@ -261,7 +263,7 @@ is easy to miss in a diff.
   unchallenged: a round trip to `GET {base}/{key}/reauth` leaves a one-use confirmation on the
   session. `SsoProvider::reauth_max_age(secs)` also requires a recent sign-in. `can_reauthenticate`
   is `true` for SSO accounts. **Upgrade:** add `auth_session.reauth_until`
-  ([MIGRATION-0.5.md §3](docs/MIGRATION-0.5.md#3-new-auth-columns-and-tables)).
+  ([MIGRATION-0.5.md §3](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#3-new-auth-columns-and-tables)).
 - **One column type per kind of time value** ([TIME.md §1](docs/TIME.md#1-storage-model)): an instant
   is integer Unix seconds with `.datetime()`, a calendar date a native `DATE`.
   - Native date-time columns are read-only, and the engine refuses writes to them (which never
@@ -269,18 +271,18 @@ is easy to miss in a diff.
   - A blank date is `NULL` (or not sent), not `""`.
   - The crate turns on SeaORM's `with-chrono` and `serde`.
 
-  **Upgrade:** [MIGRATION-0.5.md §11](docs/MIGRATION-0.5.md#11-time-values-one-column-type-per-kind).
+  **Upgrade:** [MIGRATION-0.5.md §11](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#11-time-values-one-column-type-per-kind).
 - **A standalone `Form` writes only what it is** ([CRUD.md](docs/CRUD.md#form--a-standalone-createedit-form)):
   `Form::new` only creates and `.edit(id)` only updates row `id`, where the posted body used to
   choose. **Upgrade:** submit with the same `Form` you rendered
-  ([MIGRATION-0.5.md §10](docs/MIGRATION-0.5.md#10-a-standalone-form-writes-only-what-it-is)).
+  ([MIGRATION-0.5.md §10](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#10-a-standalone-form-writes-only-what-it-is)).
 
 - **`Auth::reauthenticate(&who, password, code)` is removed**, in favour of
   `Auth::reauthenticate_with(&who, &ReauthInput)`. That one takes every factor, a passkey included,
   where the old one could not confirm an account with a passkey and no password. **Upgrade:** flatten
   a `ReauthInput` into your form and render its inputs with `Auth::reauth_fields`. Without a form,
   call `reauthenticate_with(&who, &ReauthInput::password_or_code(pw, code))`
-  ([MIGRATION-0.5.md](docs/MIGRATION-0.5.md#6-authreauthenticate-is-replaced-by-reauthenticate_with)).
+  ([MIGRATION-0.5.md](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#6-authreauthenticate-is-replaced-by-reauthenticate_with)).
 
 - **The profile page is a grid of cards**, one column on a phone and two on a wide screen.
   - The library's sections (password, passkeys, two-factor, recovery codes, sessions, API keys) are
@@ -289,10 +291,10 @@ is easy to miss in a diff.
     `auth::profile_card(title, body)`.
   - **Upgrade:** wrap what your hook returned in `auth::profile_card("Title", &html)`. Give the
     fragment a wide column in `profile_shell` instead of a narrow card
-    ([MIGRATION-0.5.md](docs/MIGRATION-0.5.md#5-the-profile-page-is-a-grid-of-cards)).
+    ([MIGRATION-0.5.md](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#5-the-profile-page-is-a-grid-of-cards)).
 
 - **MSRV 1.89** (was 1.88), for `webauthn-rs` 0.6, the passkeys dependency. **Upgrade:** a 1.89 or
-  newer toolchain ([MIGRATION-0.5.md](docs/MIGRATION-0.5.md#4-msrv-189)).
+  newer toolchain ([MIGRATION-0.5.md](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#4-msrv-189)).
 
 - **Schema: five new columns and two new tables, needed before the upgraded crate runs**, whatever
   features the app uses.
@@ -305,7 +307,7 @@ is easy to miss in a diff.
   so an unmigrated database can neither sign anyone in nor create an account. `auth::migrate`
   creates the tables but never alters one. **Upgrade:** a migration step applying
   `auth::upgrade::{table_create_statements, table_alter_statements, index_create_statements}`
-  ([MIGRATION-0.5.md](docs/MIGRATION-0.5.md#3-new-auth-columns-and-tables)). In an accounts panel,
+  ([MIGRATION-0.5.md](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#3-new-auth-columns-and-tables)). In an accounts panel,
   hide `passkey_handle` and show `must_change_password` read-only, which `auth::user::meta_model`
   does (below). Each session now records its
   method, and `auth.prune()` deletes expired challenges.
@@ -314,10 +316,10 @@ is easy to miss in a diff.
   an app's own form, a manager's reset. The owner then lands on `/profile` after signing in, with a
   notice. `create_user`, `set_password`, `make_admin` and `reset_admin_access` don't flag. **Upgrade:**
   if an app sets passwords for users itself and doesn't want this, set `must_change_password` to
-  `false` in the same write ([MIGRATION-0.5.md](docs/MIGRATION-0.5.md#7-behaviour-you-will-notice)).
+  `false` in the same write ([MIGRATION-0.5.md](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#7-behaviour-you-will-notice)).
 - **`crud::Column::Field` has a new field, `create_only`.** Only an app with its own `Accessor`, or
   code building or exhaustively matching a `Column::Field`, notices. **Upgrade:** add
-  `create_only: false` ([MIGRATION-0.5.md](docs/MIGRATION-0.5.md#9-crudcolumnfield-gains-create_only)).
+  `create_only: false` ([MIGRATION-0.5.md](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#9-crudcolumnfield-gains-create_only)).
 - **A table no longer lists write-only columns.** A password's cell was always blank; the column now
   leaves the list as it already left the View dialog and CSV. The form still takes it.
 
@@ -329,7 +331,7 @@ is easy to miss in a diff.
   because it shares the hook, and `Csrf::reject` now takes the rejected request's `&Parts`.
   **Upgrade:** add the argument to each closure, e.g. `|form| …` → `|form, req| …`,
   `|frag, who| …` → `|frag, who, req| …`, `|| …` → `|req| …`, and pass `&req` to `csrf.reject()`
-  ([MIGRATION-0.5.md](docs/MIGRATION-0.5.md#1-auths-page-callbacks-get-the-request)).
+  ([MIGRATION-0.5.md](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#1-auths-page-callbacks-get-the-request)).
   `examples/adminpanel` renders its timezone picker on the login and profile pages
   ([TIME.md → The picker](docs/TIME.md#3-the-picker-and-the-first-visit)).
 
@@ -376,7 +378,7 @@ is easy to miss in a diff.
   by the policy `Auth` was given; every later change is the manager's reset at `/profile/{id}`,
   which also signs the account out. The account's id links there.
   **Upgrade (recommended):** replace a hand-configured panel
-  ([MIGRATION-0.5.md](docs/MIGRATION-0.5.md#8-the-accounts-panel-comes-from-auths-meta_models)).
+  ([MIGRATION-0.5.md](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#8-the-accounts-panel-comes-from-auths-meta_models)).
 - **`MetaField::create_only`**: a column a create writes and an update never does. The edit form
   leaves it out, and an update through the engine that carries it is refused with `422`
   ([CRUD.md](docs/CRUD.md#metafield)).
@@ -456,7 +458,7 @@ is easy to miss in a diff.
   an accounts panel with the hash hidden and the owner read-only. **Schema:** a new table,
   `auth_api_key`, in `table_create_statements`. `auth::migrate` creates it; an app with its own
   migrations gets it from `upgrade::table_create_statements`
-  ([MIGRATION-0.5.md](docs/MIGRATION-0.5.md#2-optional-api-keys-move-into-auth)). `examples/auth`
+  ([MIGRATION-0.5.md](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#2-optional-api-keys-move-into-auth)). `examples/auth`
   mints keys on `/profile` and accepts them on `/api/whoami`.
 - **`Table::range_filter(column)`**: a from/to pair of inputs in the toolbar, `>=` / `<=`, either
   end optional, carried in the URL as `filter[column][from]` / `[to]`. For a `.datetime()` column
@@ -637,12 +639,12 @@ is easy to miss in a diff.
 ## [0.4.1] — 2026-11-03
 
 **This release breaks, despite the patch number**: the items below need the steps in
-[docs/MIGRATION-0.4.md](docs/MIGRATION-0.4.md#upgrading-from-040-to-041).
+[docs/MIGRATION-0.4.md](https://github.com/tmshlvck/relativelylight/blob/v0.4.3/docs/MIGRATION-0.4.md#upgrading-from-040-to-041).
 
 ### Breaking
 
 - **`blob` and `blob-ui` are removed in favour of `files`**: the crate no longer stores files; the app
-  does. Upgrade: export stored files with 0.4, then follow [docs/MIGRATION-0.4.md](docs/MIGRATION-0.4.md#1-blob--files).
+  does. Upgrade: export stored files with 0.4, then follow [docs/MIGRATION-0.4.md](https://github.com/tmshlvck/relativelylight/blob/v0.4.3/docs/MIGRATION-0.4.md#1-blob--files).
 - **`observe::WriteEvent::version` is removed.** Only the blob store set it. Upgrade: delete the field
   from your observer.
 - **`Table::fixed_filter` holds for the writes, not just the listing.** The form no longer renders
@@ -652,7 +654,7 @@ is easy to miss in a diff.
   column empty, so the operator chose the parent — or a different one — despite the docs promising a
   pre-filled create. Upgrade: nothing, unless a pinned table was how operators moved rows between
   parents; give them an unpinned table or `Admin` for that
-  ([MIGRATION-0.4.md](docs/MIGRATION-0.4.md#3-tablefixed_filter-pins-the-writes)).
+  ([MIGRATION-0.4.md](https://github.com/tmshlvck/relativelylight/blob/v0.4.3/docs/MIGRATION-0.4.md#3-tablefixed_filter-pins-the-writes)).
 
 ### Added
 
@@ -1796,6 +1798,7 @@ Renames the authorization presets to a consistent `<ReadAudience>Read<WriteAudie
 First published release: the `crud` engine + SeaORM backend, the Bootstrap/Alpine admin UI, OpenAPI and
 CSV adapters, and the `auth` module (sessions, login, TOTP 2FA, OIDC SSO, per-model gates).
 
+[0.6.0]: https://github.com/tmshlvck/relativelylight/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/tmshlvck/relativelylight/compare/v0.4.3...v0.5.0
 [0.4.3]: https://github.com/tmshlvck/relativelylight/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/tmshlvck/relativelylight/compare/v0.4.1...v0.4.2
