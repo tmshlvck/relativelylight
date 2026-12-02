@@ -798,12 +798,12 @@ declares that link ([CRUD.md → display formatters](CRUD.md#display-formatters-
 
 ```rust
 admin
-    .entity("auth_user")
-    .entity("auth_group")
-    .entity_with("auth_api_key", |t| t.create(false))      // minted on /profile, shown once
-    .entity_with("auth_passkey", |t| t.read_only(true))    // removed on /profile/{id}
-    .entity_with("auth_username_lockout", |t| t.create(false).edit(false))  // delete = unlock
-    .entity_with("auth_ip_lockout", |t| t.create(false).edit(false))
+    .table(Table::new(engine, "auth_user"))
+    .table(Table::new(engine, "auth_group"))
+    .table(Table::new(engine, "auth_api_key").create(false))      // minted on /profile, shown once
+    .table(Table::new(engine, "auth_passkey").read_only(true))    // removed on /profile/{id}
+    .table(Table::new(engine, "auth_username_lockout").create(false).edit(false))  // delete = unlock
+    .table(Table::new(engine, "auth_ip_lockout").create(false).edit(false))
 ```
 
 Register only the tables your features use (`api_key` and `passkey` need theirs). This is the whole

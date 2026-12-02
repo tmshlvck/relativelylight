@@ -167,7 +167,20 @@ A relation's picker switches take the names they have on the `Engine` and the `M
 `MetaRelation::links(b)` is `picker_view(b)` and `MetaRelation::create(b)` is `picker_create(b)`,
 and so are the fields of `Column::Relation`.
 
-## 7. New: labels from other tables, and `Crud::check`
+## 7. `Admin` lists a `Table`
+
+`Admin::entity(slug)` and `Admin::entity_with(slug, |t| …)` are one method, `Admin::table`, which
+takes the `Table` itself, so the panel is configured with `Table`'s own builder and nothing wraps it.
+`Admin::entities()` (every registered model) stays.
+
+```rust
+// 0.5
+Admin::new(&engine).entity_with("post", |t| t.per_page(10)).entity("tag")
+// 0.6
+Admin::new(&engine).table(Table::new(&engine, "post").per_page(10)).table(Table::new(&engine, "tag"))
+```
+
+## 8. New: labels from other tables, and `Crud::check`
 
 Nothing to change for this one, but it is what 0.6 offers where an app worked around labels before:
 

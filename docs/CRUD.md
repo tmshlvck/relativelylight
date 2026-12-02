@@ -1411,11 +1411,11 @@ let html = Admin::new(&engine)
     .base("/admin")                            // a path per model — see below; omit for `?entity=`
     .filter("zone")                            // one control, applied to every table that has the column
     .group("Content")
-    .entity_with("post", |t| t.per_page(10))
-    .entity("tag")
+    .table(Table::new(&engine, "post").per_page(10))
+    .table(Table::new(&engine, "tag"))
     .separator()
     .group("People")
-    .entity_with("user", |t| t.read_only(true))
+    .table(Table::new(&engine, "user").read_only(true))
     .link("Log out", "/logout")
     .render_for(&headers, &state).await?;
 ```

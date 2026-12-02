@@ -566,8 +566,8 @@ async fn a_filter_on_a_column_that_does_not_exist_is_refused_but_a_shared_one_is
     // which is the whole point of the shape.
     let html = Admin::new(&e)
         .filter("author")
-        .entity("post")
-        .entity("tag")
+        .table(Table::new(&e, "post"))
+        .table(Table::new(&e, "tag"))
         .render_for(&no_headers(), &ViewState::from_query("entity=tag"))
         .await
         .expect("tag has no author column, and that is fine");
@@ -579,7 +579,7 @@ async fn an_admin_filter_no_listed_entity_has_is_an_error() {
     let (e, _) = engine();
     let err = Admin::new(&e)
         .filter("zone")
-        .entity("post")
+        .table(Table::new(&e, "post"))
         .render_for(&no_headers(), &list())
         .await
         .expect_err("every table would drop it, so the panel would render no control at all");
@@ -877,7 +877,7 @@ async fn a_refused_write_under_a_path_re_renders_the_same_entity() {
     e.add(Arc::new(Mock::new("tag", vec![field("id", false, true, None)]).rows(vec![])), Arc::new(Open));
     e.add(Arc::new(Mock::new("post", post_columns()).rejecting("title")), Arc::new(Open));
     e.add(Arc::new(Mock::new("author", vec![field("id", false, true, None)]).rows(vec![])), Arc::new(Open));
-    let admin = Admin::new(&e).base("/admin").entity("tag").entity("post");
+    let admin = Admin::new(&e).base("/admin").table(Table::new(&e, "tag")).table(Table::new(&e, "post"));
     let state = ViewState { entity: Some("post".into()), ..Default::default() };
     let Outcome::Invalid(back) =
         admin.submit(&no_headers(), IP, b"_op=create&title=x&slug=s", &state).await.unwrap()
@@ -892,7 +892,7 @@ async fn a_refused_write_under_a_path_re_renders_the_same_entity() {
 #[tokio::test]
 async fn an_admin_can_address_its_entities_by_path() {
     let (e, _) = engine();
-    let admin = Admin::new(&e).base("/admin").filter("author").entity("post").entity("note").entity("tag");
+    let admin = Admin::new(&e).base("/admin").filter("author").table(Table::new(&e, "post")).table(Table::new(&e, "note")).table(Table::new(&e, "tag"));
 
     // The app routes `/admin/{entity}` and tells the panel which one from the path.
     let mut state = ViewState::from_query("filter[author]=3&page=2");
@@ -922,7 +922,7 @@ async fn an_admin_can_address_its_entities_by_path() {
     assert!(to.starts_with('?') && !to.contains("entity="), "{to}");
 
     // Without `base` it is one page addressed by query, as before.
-    let one_page = Admin::new(&e).entity("post").entity("tag");
+    let one_page = Admin::new(&e).table(Table::new(&e, "post")).table(Table::new(&e, "tag"));
     let html = one_page.render_for(&no_headers(), &ViewState::default()).await.unwrap();
     assert!(html.contains(r#"href="?entity=tag""#), "{html}");
 }
@@ -930,7 +930,7 @@ async fn an_admin_can_address_its_entities_by_path() {
 #[tokio::test]
 async fn an_admin_renders_exactly_one_panel() {
     let (e, _) = engine();
-    let admin = Admin::new(&e).title("Admin").group("Content").entity("post").entity("tag").separator().link("Out", "/logout");
+    let admin = Admin::new(&e).title("Admin").group("Content").table(Table::new(&e, "post")).table(Table::new(&e, "tag")).separator().link("Out", "/logout");
     let html = admin.render_for(&no_headers(), &ViewState::from_query("entity=tag")).await.unwrap();
     assert_eq!(html.matches("<table").count(), 1, "one table, not one per registered entity");
     assert!(html.contains("entity=post"), "the others are links");
@@ -942,7 +942,7 @@ async fn an_admin_renders_exactly_one_panel() {
 #[tokio::test]
 async fn a_shared_filter_follows_the_operator_only_where_it_means_something() {
     let (e, _) = engine();
-    let admin = Admin::new(&e).filter("author").entity("post").entity("note").entity("tag");
+    let admin = Admin::new(&e).filter("author").table(Table::new(&e, "post")).table(Table::new(&e, "note")).table(Table::new(&e, "tag"));
     let html = admin
         .render_for(&no_headers(), &ViewState::from_query("entity=post&filter[author]=3"))
         .await
@@ -1480,7 +1480,7 @@ async fn an_unknown_operation_is_a_bad_request_not_a_guess() {
 #[tokio::test]
 async fn an_admin_refuses_a_write_to_an_entity_it_does_not_list() {
     let (e, log) = engine();
-    let admin = Admin::new(&e).entity("tag"); // `post` is registered, but not listed here
+    let admin = Admin::new(&e).table(Table::new(&e, "tag")); // `post` is registered, but not listed here
     let err = admin
         .submit(&no_headers(), IP, b"_op=create&_entity=post&title=t&slug=s", &list())
         .await
@@ -1888,7 +1888,7 @@ async fn a_row_class_sees_the_request() {
 #[tokio::test]
 async fn a_row_class_shows_in_every_table_of_the_entity() {
     let e = engine_meta(classed(|_| Some("rl-marked".into())));
-    let html = Admin::new(&e).entity("post").render_for(&no_headers(), &list()).await.unwrap();
+    let html = Admin::new(&e).table(Table::new(&e, "post")).render_for(&no_headers(), &list()).await.unwrap();
     assert!(html.contains(r#"class="rl-marked""#), "the Admin's table too: {html}");
 }
 

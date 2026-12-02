@@ -84,6 +84,11 @@ is easy to miss in a diff.
   `picker_view`, `MetaRelation::create` → `picker_create`, and the same fields of `Column::Relation`.
   One name finds each setting at every level (`Engine`, `MetaModel`, `MetaRelation`). **Upgrade:**
   rename the calls ([MIGRATION-0.6.md §6](docs/MIGRATION-0.6.md#6-metafield-and-metarelation-one-way-in-for-each-setting)).
+- **`Admin::table(Table)` replaces `Admin::entity` and `Admin::entity_with`**: the panel takes a
+  `Table` built and configured as anywhere else. **Upgrade:** `.entity("tag")` →
+  `.table(Table::new(&engine, "tag"))`, `.entity_with("post", |t| t.per_page(10))` →
+  `.table(Table::new(&engine, "post").per_page(10))`
+  ([MIGRATION-0.6.md §7](docs/MIGRATION-0.6.md#7-admin-lists-a-table)).
 
 ### Added
 

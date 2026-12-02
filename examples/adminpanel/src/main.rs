@@ -25,7 +25,7 @@ use axum::Router;
 use model::{author, post, profile, publisher, tag, user};
 use relativelylight::auth::{self, Auth, GroupReadWrite, Identity, UserReadGroupWrite};
 use relativelylight::crud::{
-    Engine, Crud, MetaModel, truncate, Admin, Outcome, Picker, ViewState, CSS, JS,
+    Engine, Crud, MetaModel, truncate, Admin, Outcome, Picker, Table, ViewState, CSS, JS,
 };
 use relativelylight::middleware::RealIp;
 use relativelylight::time::{picker, Tz};
@@ -118,13 +118,13 @@ fn build_admin<'a>(engine: &'a Engine, is_manager: bool) -> Admin<'a> {
         // at a time. The choice travels in the query string, so it can be linked.
         .filter("author")
         .group("Content")
-        .entity_with("post", |t| t.per_page(10))
-        .entity("tag")
+        .table(Table::new(engine, "post").per_page(10))
+        .table(Table::new(engine, "tag"))
         .separator()
         .group("People")
-        .entity("author")
-        .entity_with("user", |t| t.read_only(true))
-        .entity("profile");
+        .table(Table::new(engine, "author"))
+        .table(Table::new(engine, "user").read_only(true))
+        .table(Table::new(engine, "profile"));
     if is_manager {
         admin = admin
             .separator()
@@ -133,20 +133,25 @@ fn build_admin<'a>(engine: &'a Engine, is_manager: bool) -> Admin<'a> {
             // links to the account's credentials page, `/profile/{id}` (password reset, 2FA off,
             // passkeys removed): `auth::user::meta_model` declares that link, so every table of
             // accounts has it. Password never shows in reads.
-            .entity_with("auth_user", |t| t.title("Login accounts"))
-            .entity_with("auth_group", |t| t.title("Groups"))
-            .entity_with("auth_username_lockout", |t| {
-                t.title("Locked accounts").create(false).edit(false).description(
-                    "Accounts with recent failed logins. Delete a row to unlock one (the count \
-                     clears itself once the lockout expires).",
-                )
-            })
-            .entity_with("auth_ip_lockout", |t| {
-                t.title("Locked addresses")
+            .table(Table::new(engine, "auth_user").title("Login accounts"))
+            .table(Table::new(engine, "auth_group").title("Groups"))
+            .table(
+                Table::new(engine, "auth_username_lockout")
+                    .title("Locked accounts")
                     .create(false)
                     .edit(false)
-                    .description("Source addresses with recent failed credential checks.")
-            });
+                    .description(
+                        "Accounts with recent failed logins. Delete a row to unlock one (the count \
+                         clears itself once the lockout expires).",
+                    ),
+            )
+            .table(
+                Table::new(engine, "auth_ip_lockout")
+                    .title("Locked addresses")
+                    .create(false)
+                    .edit(false)
+                    .description("Source addresses with recent failed credential checks."),
+            );
     }
     admin
 }

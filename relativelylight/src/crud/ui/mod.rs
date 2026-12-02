@@ -23,7 +23,7 @@
 //! use relativelylight::crud::{Admin, Outcome, ViewState};
 //!
 //! fn panel(engine: &Engine) -> Admin<'_> {          // one definition, used by both handlers
-//!     Admin::new(engine).title("Admin").entity("post").entity("tag")
+//!     Admin::new(engine).title("Admin").table(Table::new(engine, "post")).table(Table::new(engine, "tag"))
 //! }
 //!
 //! let app = Router::new().route("/admin", get(show).post(save));

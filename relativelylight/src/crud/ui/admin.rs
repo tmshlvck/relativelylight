@@ -41,8 +41,8 @@ enum AdminItem<'a> {
 /// let html = Admin::new(&engine)
 ///     .title("Admin")
 ///     .group("Content")
-///     .entity_with("post", |t| t.per_page(10))
-///     .entity("tag")
+///     .table(Table::new(&engine, "post").per_page(10))
+///     .table(Table::new(&engine, "tag"))
 ///     .separator()
 ///     .link("Log out", "/logout")
 ///     .render_for(&headers, &state).await?;
@@ -67,7 +67,7 @@ impl<'a> Admin<'a> {
     /// // .route("/admin/{entity}", get(show).post(save))
     /// let mut state = ViewState::from_uri(&uri);
     /// state.entity = Some(entity);                    // the path decides, not the query
-    /// Admin::new(&engine).base("/admin").entity("post")./* … */render_for(&headers, &state).await
+    /// Admin::new(&engine).base("/admin").table(Table::new(&engine, "post"))./* … */render_for(&headers, &state).await
     /// ```
     ///
     /// Only the side panel's links change: everything inside a table is relative (`?page=2`,
@@ -108,17 +108,9 @@ impl<'a> Admin<'a> {
         }
         self
     }
-    /// Append one entity with default `Table` config.
-    pub fn entity(self, slug: impl Into<String>) -> Self {
-        self.entity_with(slug, |t| t)
-    }
-    /// Append one entity, configuring its `Table`.
-    pub fn entity_with(
-        mut self,
-        slug: impl Into<String>,
-        config: impl FnOnce(Table<'a>) -> Table<'a>,
-    ) -> Self {
-        self.items.push(AdminItem::Entity(config(Table::new(self.engine, slug))));
+    /// Append one entity's table, configured as any [`Table`] is.
+    pub fn table(mut self, table: Table<'a>) -> Self {
+        self.items.push(AdminItem::Entity(table));
         self
     }
     /// A group heading in the side panel.
@@ -165,7 +157,7 @@ impl<'a> Admin<'a> {
         let posted = Posted::read(headers, body)?;
         let named = posted.one("_entity").map(str::to_string).or_else(|| state.entity.clone());
         let table = match named {
-            Some(slug) => self.table(&slug).ok_or(Error::NotFound)?,
+            Some(slug) => self.listed(&slug).ok_or(Error::NotFound)?,
             None => self.active(state)?,
         };
         match table.submit_posted(headers, client_ip, &posted, &self.table_state(state)).await? {
@@ -197,7 +189,7 @@ impl<'a> Admin<'a> {
     /// The table `?entity=` names, else the first listed — with the shared filters attached.
     fn active(&self, state: &ViewState) -> Result<Table<'a>> {
         let chosen = match &state.entity {
-            Some(slug) => self.table(slug).ok_or(Error::NotFound)?,
+            Some(slug) => self.listed(slug).ok_or(Error::NotFound)?,
             None => self
                 .items
                 .iter()
@@ -212,7 +204,7 @@ impl<'a> Admin<'a> {
         Ok(chosen)
     }
 
-    fn table(&self, slug: &str) -> Option<Table<'a>> {
+    fn listed(&self, slug: &str) -> Option<Table<'a>> {
         self.items.iter().find_map(|i| match i {
             AdminItem::Entity(t) if t.slug == slug => Some(self.with_shared(t)),
             _ => None,

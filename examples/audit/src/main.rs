@@ -59,7 +59,7 @@ use relativelylight::auth::api_key::{ApiKeys, KeyError};
 use relativelylight::auth::lockout::Lockout;
 use relativelylight::auth::{self, Auth, GroupReadWrite, Identity, UserReadWrite};
 use relativelylight::authz::Operation;
-use relativelylight::crud::{Engine, Crud, MetaModel, esc_str, Admin, Outcome, ViewState, CSS};
+use relativelylight::crud::{Engine, Crud, MetaModel, esc_str, Admin, Outcome, Table, ViewState, CSS};
 use relativelylight::middleware::{resolve_real_ip, RealIp, TrustProxy};
 use relativelylight::observe::{ErrorEvent, ErrorObserver, WriteEvent, WriteObserver};
 use sea_orm::IdenStatic; // `post::Column::Title.as_str()` — a column name the compiler checks
@@ -362,20 +362,20 @@ async fn panel_save(
 /// The data panel, for this caller: the accounts section only when its gate admits them (anyone else
 /// would get 403 reading it).
 fn panel<'a>(app: &'a AppState, who: &Identity) -> Admin<'a> {
-    let mut admin = Admin::new(&app.engine).title("Data").base("/data").entity("post").entity("author");
+    let mut admin = Admin::new(&app.engine).title("Data").base("/data").table(Table::new(&app.engine, "post")).table(Table::new(&app.engine, "author"));
     if app.accounts.admits(who) {
         // The id opens the account's credentials page (password reset, 2FA off): the link comes
         // with `auth::user::meta_model`.
         admin = admin
             .separator()
             .group("Accounts")
-            .entity_with("auth_user", |t| t.title("Users"))
-            .entity_with("auth_group", |t| t.title("Groups"))
+            .table(Table::new(&app.engine, "auth_user").title("Users"))
+            .table(Table::new(&app.engine, "auth_group").title("Groups"))
             // Minted on /profile, where the raw value can be shown once.
-            .entity_with("auth_api_key", |t| t.title("API keys").create(false))
+            .table(Table::new(&app.engine, "auth_api_key").title("API keys").create(false))
             // Deleting a row is the unlock.
-            .entity_with("auth_username_lockout", |t| t.title("Locked accounts").create(false).edit(false))
-            .entity_with("auth_ip_lockout", |t| t.title("Locked addresses").create(false).edit(false));
+            .table(Table::new(&app.engine, "auth_username_lockout").title("Locked accounts").create(false).edit(false))
+            .table(Table::new(&app.engine, "auth_ip_lockout").title("Locked addresses").create(false).edit(false));
     }
     admin
 }

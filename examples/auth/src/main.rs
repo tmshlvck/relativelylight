@@ -57,7 +57,7 @@ use relativelylight::auth::passkey::Passkeys;
 use relativelylight::middleware::RealIp;
 use relativelylight::auth::sso::{Sso, SsoButton, SsoProvider};
 use relativelylight::auth::{self, Auth, GroupReadWrite, Identity, Level};
-use relativelylight::crud::{Engine, Crud, Admin, Outcome, ViewState, CSS};
+use relativelylight::crud::{Engine, Crud, Admin, Outcome, Table, ViewState, CSS};
 use sea_orm::{
     ColumnTrait, ConnectOptions, Database, DatabaseConnection, EntityTrait, QueryFilter,
 };
@@ -522,18 +522,18 @@ fn accounts(engine: &Engine) -> Admin<'_> {
         .title("Accounts")
         .base("/admin")
         .group("People")
-        .entity_with("auth_user", |t| t.title("Users"))
-        .entity_with("auth_group", |t| t.title("Groups"))
+        .table(Table::new(engine, "auth_user").title("Users"))
+        .table(Table::new(engine, "auth_group").title("Groups"))
         // Keys are minted on /profile, where the raw value can be shown once; one made here would
         // have no value anyone could see. Disabling, re-dating and deleting someone's key is here.
-        .entity_with("auth_api_key", |t| t.title("API keys").create(false))
+        .table(Table::new(engine, "auth_api_key").title("API keys").create(false))
         // The inventory: removing a passkey is the credentials page's.
-        .entity_with("auth_passkey", |t| t.title("Passkeys").read_only(true))
+        .table(Table::new(engine, "auth_passkey").title("Passkeys").read_only(true))
         .separator()
         .group("Locked out")
         // Deleting a row is the unlock; the counters are the library's.
-        .entity_with("auth_username_lockout", |t| t.title("By account").create(false).edit(false))
-        .entity_with("auth_ip_lockout", |t| t.title("By address").create(false).edit(false))
+        .table(Table::new(engine, "auth_username_lockout").title("By account").create(false).edit(false))
+        .table(Table::new(engine, "auth_ip_lockout").title("By address").create(false).edit(false))
 }
 
 /// `GET /admin/{entity}` — parse the URL, render the fragment, wrap it in our shell. The path names

@@ -266,12 +266,12 @@ fn panel<'a>(app: &'a App, who: &Identity) -> Admin<'a> {
         .base("/admin")                                  // /admin/post, /admin/tag — see CRUD.md
         .filter("zone")                                  // one control across every table that has it
         .group("Content")
-        .entity_with("post", |t| t.per_page(25))
-        .entity("tag");
+        .table(Table::new(&app.engine, "post").per_page(25))
+        .table(Table::new(&app.engine, "tag"));
     if app.admins.admits(who) {                          // the accounts tables' own gate decides
         admin = admin.separator().group("Accounts")
-            .entity_with("auth_user", |t| t.title("Login accounts"))  // id → /profile/{id}, from the model
-            .entity_with("auth_group", |t| t.title("Groups"));
+            .table(Table::new(&app.engine, "auth_user").title("Login accounts"))  // id → /profile/{id}, from the model
+            .table(Table::new(&app.engine, "auth_group").title("Groups"));
     }
     admin
 }
