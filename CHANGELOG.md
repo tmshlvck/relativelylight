@@ -72,6 +72,10 @@ is easy to miss in a diff.
   `target()`, `cardinality()`. `MetaField::is_fk`, never read, is removed. **Upgrade:** assignments
   become calls, `f.validate = Some(Box::new(c))` → `f.validate(c)`
   ([MIGRATION-0.6.md §6](docs/MIGRATION-0.6.md#6-metafield-and-metarelation-one-way-in-for-each-setting)).
+- **Internal helpers are no longer public:** `crud::coerce`, `crud::slugify`, `crud::default_label`,
+  `FieldDisplay::{tag, is_datetime, fits}` and `LogicalType::is_text`. They served the crate's own
+  write path and renderer. `crud::parse_decimal` and `crud::parse_date` stay. **Upgrade:** none
+  expected; an app that used one copies its few lines.
 
 ### Added
 

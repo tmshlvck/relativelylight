@@ -197,7 +197,7 @@ impl Accessor for Mock {
             .take(if q.all { usize::MAX } else { per_page as usize })
             .map(|r| {
                 let id = r.get("id").cloned().unwrap_or(Value::Null);
-                let label = crate::crud::default_label(r);
+                let label = crate::crud::engine::default_label(r);
                 RowItem::new(id, label, (!terse).then(|| (*r).clone()))
             })
             .collect::<Vec<_>>();

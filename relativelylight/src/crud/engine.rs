@@ -221,8 +221,8 @@ pub enum LogicalType {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum FieldDisplay {
-    /// An integer column holding **Unix seconds (UTC)**: the cell shows a readable UTC datetime and
-    /// the form offers a datetime picker (edited in UTC), storing back the integer seconds.
+    /// An integer column holding **Unix seconds (UTC)**: the cell shows it as a datetime and the form
+    /// offers a datetime picker, both in the viewer's zone, storing back the integer seconds.
     DateTime,
     /// A multi-line `<textarea>` of `rows` rows, for prose — the one override almost every app wants.
     Textarea { rows: u16 },
@@ -239,8 +239,8 @@ pub enum FieldDisplay {
 }
 
 impl FieldDisplay {
-    /// The wire tag published in `display`.
-    pub fn tag(self) -> &'static str {
+    /// The widget's name, as a render error names it.
+    pub(crate) fn tag(self) -> &'static str {
         match self {
             FieldDisplay::DateTime => "datetime",
             FieldDisplay::Textarea { .. } => "textarea",
@@ -253,14 +253,14 @@ impl FieldDisplay {
 
     /// Whether this is the integer-Unix-seconds datetime override — asked often enough by the
     /// renderer and the form decoder to be worth a name.
-    pub fn is_datetime(self) -> bool {
+    pub(crate) fn is_datetime(self) -> bool {
         matches!(self, FieldDisplay::DateTime)
     }
 
     /// Whether this widget can render a column of `lt` (given whether it has a closed option set).
     /// `Err` carries the reason, for a render-time error that names the field instead of quietly
     /// falling back to a different input.
-    pub fn fits(self, lt: LogicalType, has_options: bool) -> std::result::Result<(), String> {
+    pub(crate) fn fits(self, lt: LogicalType, has_options: bool) -> std::result::Result<(), String> {
         let textish = matches!(lt, LogicalType::Text | LogicalType::Json | LogicalType::Other);
         match self {
             // The picker reads the value as integer seconds, so a string column would arrive as NaN.
@@ -287,7 +287,7 @@ impl FieldDisplay {
 }
 
 impl LogicalType {
-    pub fn is_text(self) -> bool {
+    pub(crate) fn is_text(self) -> bool {
         matches!(self, LogicalType::Text)
     }
 }
@@ -529,7 +529,7 @@ fn coerce_decimal(v: &Value) -> std::result::Result<Value, String> {
 }
 
 /// Type-check a JSON value against a logical type; returns normalized JSON or an error string.
-pub fn coerce(lt: LogicalType, v: &Value) -> std::result::Result<Value, String> {
+pub(crate) fn coerce(lt: LogicalType, v: &Value) -> std::result::Result<Value, String> {
     if v.is_null() {
         return Ok(Value::Null);
     }
@@ -567,7 +567,7 @@ pub fn coerce(lt: LogicalType, v: &Value) -> std::result::Result<Value, String> 
 }
 
 /// Normalize a name into a URL-safe snake_case slug: `BlogPost` → `blog_post`.
-pub fn slugify(s: &str) -> String {
+pub(crate) fn slugify(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut prev_alnum_lower = false;
     for ch in s.chars() {
@@ -596,7 +596,7 @@ pub fn slugify(s: &str) -> String {
 }
 
 /// Default row label: first present conventional field, else PK.
-pub fn default_label(v: &Value) -> String {
+pub(crate) fn default_label(v: &Value) -> String {
     for key in ["name", "title", "username", "bio", "label"] {
         if let Some(s) = v.get(key).and_then(|x| x.as_str()) {
             return s.to_string();

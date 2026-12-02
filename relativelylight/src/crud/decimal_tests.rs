@@ -549,7 +549,7 @@ fn parse_decimal_takes_one_spelling() {
 
 #[test]
 fn coerce_makes_a_decimal_its_text() {
-    use crate::crud::{coerce, LogicalType::Decimal as D};
+    use crate::crud::{engine::coerce, LogicalType::Decimal as D};
     assert_eq!(coerce(D, &json!("12.50")), Ok(json!("12.50")));
     assert_eq!(coerce(D, &json!("+1")), Ok(json!("1")));
     assert_eq!(coerce(D, &json!(12)), Ok(json!("12")));

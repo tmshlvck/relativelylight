@@ -101,7 +101,7 @@ mod text;
 
 pub use csv_io::{export_csv, import_csv, ImportError, ImportReport};
 pub use engine::{
-    coerce, default_label, parse_date, parse_decimal, slugify, Accessor, BatchApplied, Cardinality, Column, Conflict,
+    parse_date, parse_decimal, Accessor, BatchApplied, Cardinality, Column, Conflict,
     ConflictKind, Engine,
     EntityMeta, Error, FieldDisplay, ListQuery, LogicalType, Page, Result, RowItem, ValidationErrors,
 };
