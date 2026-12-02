@@ -568,13 +568,10 @@ let mut engine = crud.into_engine();
 engine.csrf(auth.csrf());   // share the auth module's token cookie
 ```
 
-Every form the UI renders then carries a hidden `_csrf` input, and `submit` refuses a body without a
-matching one — checked *before* the gate, so a forged write reaches neither the session lookup nor the
-database. Reads need no token, and requests carrying an `Authorization` header are exempt (a Bearer
-credential isn't ambient). The **cookie must already exist** when the page renders: `auth`'s login
-issues it; an app that signs its users in some other way calls `Csrf::ensure` in its page handler.
-Off by default only because an app whose writes carry no cookie (a gate over another credential)
-needs no token; full design in [AUTH.md §7](AUTH.md).
+Every form the UI renders then carries a hidden `_csrf` input, and `submit` refuses a write without
+a matching one, before the gate. Off by default only because an app whose writes carry no cookie (a
+gate over another credential) needs no token. How the token works and where it is checked:
+[AUTH.md §7](AUTH.md#7-csrf-double-submit-token).
 
 ## Validation & transforms
 

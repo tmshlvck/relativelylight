@@ -1,27 +1,9 @@
-//! `relativelylight::csrf` — CSRF protection for **cookie-authenticated state-changing requests**
-//! (POST/PATCH/PUT/DELETE), as a **double-submit token** (always compiled). See
-//! `docs/AUTH.md` §7.
-//!
-//! A random token lives in a cookie that JavaScript *can* read (deliberately **not** `HttpOnly` — it
-//! is not a credential), and a state-changing request must echo it back, either in the
-//! [`X-CSRF-Token`](crate::csrf::HEADER) header or in a [`_csrf`](crate::csrf::FIELD) form field. The server only checks that
-//! the two match ([`Csrf::verify`](crate::csrf::Csrf::verify)) — no server-side state, nothing to expire, and any first-party
-//! client can satisfy it (read your own cookie, echo it). A cross-site attacker cannot: the same-origin
-//! policy stops them reading the cookie, and they cannot set one for your host — which is the whole
-//! point. This is defense-in-depth *on top of* the session cookie's `SameSite=Strict`.
-//!
-//! Where it's enforced:
-//! - **`auth`'s own routes** — always on. Every form fragment the module renders carries the hidden
-//!   [`_csrf`](crate::csrf::FIELD) field, and each `POST` verifies it before anything else (before the password
-//!   check, before any DB work). The token cookie is issued/refreshed when a form page is rendered and
-//!   rotated at login.
-//! - **`crud`'s writes** — opt-in per engine: `Engine::csrf(auth.csrf())`. Once set, its forms carry
-//!   the hidden field and `submit` checks it before the gate.
-//! - **your own handlers** — call [`Csrf::verify`](crate::csrf::Csrf::verify) yourself, and [`Csrf::ensure`](crate::csrf::Csrf::ensure) to hand a token to a
-//!   page you render.
-//!
-//! **Requests carrying an `Authorization` header are exempt**: a Bearer/API credential is not ambient,
-//! so a cross-site request can't borrow it and there is nothing to protect.
+//! `relativelylight::csrf` — a **double-submit token** for cookie-authenticated state-changing
+//! requests: a random token in a cookie JavaScript can read, echoed back in the
+//! [`X-CSRF-Token`](crate::csrf::HEADER) header or the [`_csrf`](crate::csrf::FIELD) form field, and
+//! [`Csrf::verify`](crate::csrf::Csrf::verify) checks the two match. `auth`'s routes always check it,
+//! `crud`'s writes once `Engine::csrf` is set, and your own routes behind the [`enforce`](crate::csrf::enforce)
+//! layer. Where it is enforced and how to wire it: `docs/AUTH.md` §7; why: `docs/AUTH-SECURITY.md`.
 
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use http::HeaderMap;
@@ -277,21 +259,9 @@ const MAX_BUFFERED_FORM: usize = 64 * 1024;
 /// to make the process hold an arbitrary amount of memory. [`Csrf::max_upload`] changes it.
 const MAX_BUFFERED_UPLOAD: usize = 16 * 1024 * 1024;
 
-/// Middleware that enforces the double-submit token on **your own** state-changing routes, so each
-/// handler doesn't have to call [`Csrf::verify`] itself. Wire it with axum's `from_fn_with_state`:
-///
-/// ```ignore
-/// use axum::middleware::from_fn_with_state;
-///
-/// let guarded = Router::new()
-///     .route("/account/delete", post(delete_account))
-///     .route("/webhook-secret/rotate", post(rotate_secret))
-///     .layer(from_fn_with_state(auth.csrf(), relativelylight::csrf::enforce));
-/// ```
-///
-/// Pass the **same** `Csrf` the rest of the app uses (`auth.csrf()`), or the cookie names won't match.
-///
-/// **What it checks**, in order:
+/// Middleware that enforces the double-submit token on **your own** state-changing routes:
+/// `.layer(from_fn_with_state(auth.csrf(), relativelylight::csrf::enforce))`, with the **same**
+/// `Csrf` the rest of the app uses (AUTH.md §7). **What it checks**, in order:
 /// - **Safe methods pass** untouched (`GET`, `HEAD`, `OPTIONS`, `TRACE`) — there is nothing to protect.
 /// - **`Authorization`-bearing requests pass**: an API credential isn't ambient, so a cross-site request
 ///   can't borrow it (the same exemption [`Csrf::verify`] makes).

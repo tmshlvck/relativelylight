@@ -1221,7 +1221,7 @@ A state-changing request presents it in either:
 
 On the auth routes the check runs **first** — before the password comparison, before any DB work.
 Same in the engine: the CSRF check precedes the gate ([why](AUTH-SECURITY.md#csrf)). Safe methods
-(GET/HEAD, i.e. every read) need no token. A page render **issues** the cookie if the request has none
+(`GET`, `HEAD`, `OPTIONS`, `TRACE`) need no token. A page render **issues** the cookie if the request has none
 (`Csrf::ensure`), and login / 2FA-completion **rotate** it along with the session; logout clears it.
 
 **`Authorization`-bearing requests are exempt** ([why](AUTH-SECURITY.md#csrf)). Your own token-authenticated API routes need
@@ -1260,21 +1260,12 @@ routes. The closure gets the request's `http::request::Parts`, for display prefe
 theme or zone cookie. Keep the same discipline: don't name the user, don't set cookies, stay a `403`. It deliberately
 does **not** apply to a hand-written API of yours answering a machine.
 
-**Wiring it up.** `auth`'s own pages need nothing. For the admin UI's writes, hand the engine the same
-checker so both surfaces share one cookie:
+**The admin UI's writes.** `engine.csrf(auth.csrf())` hands the engine the same checker, so both
+surfaces share one cookie. `Table`/`Form`/`Admin` then render a hidden `_csrf` input in every form
+they emit, and `submit` checks it on every write (create, update, both deletes, CSV import). The
+**cookie must already exist** when the page renders: `auth`'s login issues it.
 
-```rust
-let auth = Auth::new(db.clone(), Lockout::default()).secure_cookies(false); // configure Auth fully first
-let mut crud = Crud::new(db);
-crud.register(post, gate);
-let mut engine = crud.into_engine();
-engine.csrf(auth.csrf());          // every rendered form now carries `_csrf`, and writes check it
-```
-
-`Table`/`Form`/`Admin` then render a hidden `_csrf` input in every form they emit, and `submit` checks
-it on every write (create, update, both deletes, CSV import) — nothing to pass in. The **cookie must
-already exist** when the page renders: `auth`'s login issues it. An app-owned page with a form of its
-own issues the token and renders it; the route it posts to sits behind the layer:
+**A form of your own** issues the token and renders it; the route it posts to sits behind the layer:
 
 ```rust
 let (token, set) = auth.csrf().ensure(&headers);          // Csrf::hidden_input(&token) in the form
