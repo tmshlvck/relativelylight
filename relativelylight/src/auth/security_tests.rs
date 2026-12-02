@@ -1591,7 +1591,7 @@ async fn turning_2fa_off_destroys_the_recovery_codes() {
         "rows deleted, not merely marked"
     );
     // A manager's disable clears them too.
-    let fx2 = Fx::with(|a| a.admin_group("admin")).await;
+    let fx2 = Fx::with(|a| a.profile_managers(["admin"])).await;
     fx2.user_in("boss", "admin").await;
     let victim = fx2.user("victim").await;
     let mut vcookie = fx2.cookie(&fx2.session_for("victim").await);
@@ -1729,7 +1729,7 @@ async fn enrolling_2fa_needs_re_authentication() {
 async fn manager_actions_need_the_managers_own_re_authentication() {
     // These two are what a stolen *manager* session is worth: reset any password (and then log in as
     // that user), or strip anyone's second factor. Both now ask the manager to prove they're present.
-    let fx = Fx::with(|a| a.admin_group("admin")).await;
+    let fx = Fx::with(|a| a.profile_managers(["admin"])).await;
     fx.user_in("boss", "admin").await;
     let victim = fx.user("victim").await;
     fx.enable_totp("victim").await;
@@ -1790,7 +1790,7 @@ async fn an_sso_account_confirms_at_its_provider_before_a_sensitive_change() {
     // An SSO account confirms at its provider (§5h); passing it for want of a local factor would let a
     // stolen session of an SSO manager reset anyone's password. No provider is mounted here, so it is
     // refused.
-    let fx = Fx::with(|a| a.admin_group("admin")).await;
+    let fx = Fx::with(|a| a.profile_managers(["admin"])).await;
     fx.user_in("boss", "admin").await;
     fx.make_sso("boss", "okta").await;
     // An SSO account's password hash is what `create_user` left; blank it, as a real SSO account has.
@@ -1906,7 +1906,7 @@ async fn the_password_policy_applies_to_the_self_service_page() {
 async fn the_password_policy_applies_to_a_managers_reset_too() {
     // Otherwise the reset route is the way around the rule the user has to satisfy — and it's the route
     // with *no* current-password check, so it would be the easier way.
-    let fx = Fx::with(|a| a.admin_group("admin")).await;
+    let fx = Fx::with(|a| a.profile_managers(["admin"])).await;
     fx.user_in("boss", "admin").await;
     let victim = fx.user("victim").await;
     let cookie = fx.cookie(&fx.session_for("boss").await);
@@ -2086,7 +2086,7 @@ async fn changing_your_password_signs_out_every_other_session() {
 async fn a_manager_reset_signs_the_target_out_everywhere() {
     // The other half: a manager resetting a password for a suspected-compromised account must not leave
     // the intruder's session live. Here there is no session to spare — all of the target's go.
-    let fx = Fx::with(|a| a.admin_group("admin")).await;
+    let fx = Fx::with(|a| a.profile_managers(["admin"])).await;
     fx.user_in("boss", "admin").await;
     let victim = fx.user("victim").await;
     let victims = fx.session_for("victim").await;

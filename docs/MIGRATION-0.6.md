@@ -180,7 +180,22 @@ Admin::new(&engine).entity_with("post", |t| t.per_page(10)).entity("tag")
 Admin::new(&engine).table(Table::new(&engine, "post").per_page(10)).table(Table::new(&engine, "tag"))
 ```
 
-## 8. New: labels from other tables, and `Crud::check`
+## 8. `Auth::admin_group` is gone: name the managers
+
+`Auth::admin_group(name)` only set the default of `profile_managers`, and `admin_group_name()`
+read it back; nothing else used them (`make_admin` and `reset_admin_access` take their group as an
+argument). `profile_managers` now defaults to `["admin"]` itself.
+
+```rust
+// 0.5
+Auth::new(db, lockout).admin_group("superadmin")
+// 0.6
+Auth::new(db, lockout).profile_managers(["superadmin"])
+```
+
+An app on the default `"admin"` drops the call.
+
+## 9. New: labels from other tables, and `Crud::check`
 
 Nothing to change for this one, but it is what 0.6 offers where an app worked around labels before:
 

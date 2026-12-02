@@ -35,7 +35,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 // The superadmin group (configurable). Its members may write; other logged-in users may only read.
-// **One name, used everywhere**: the gates below, `Auth::admin_group`, the boot-time seeder, and
+// **One name, used everywhere**: the gates below, `Auth::profile_managers`, the boot-time seeder, and
 // break-glass recovery. Let those drift apart and you get an "admin" outside the group the gate checks.
 const ADMIN_GROUP: &str = "admin";
 
@@ -220,7 +220,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // middleware — gates and page handlers call `auth.identify(&headers)` themselves.
     let auth = Auth::new(db.clone(), lockout)
         .secure_cookies(false) // local http
-        .admin_group(ADMIN_GROUP)
+        .profile_managers([ADMIN_GROUP])
         .totp_issuer("relativelylight admin") // shown in authenticator apps for 2FA
         .password_policy(password_policy.clone()) // `None` (level 0) switches the check off
         // Two session clocks: an absolute lifetime, and an idle one that expires a session nobody has

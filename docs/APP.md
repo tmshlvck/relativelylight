@@ -41,7 +41,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     auth::migrate(&db).await?;                           // creates the auth_* tables
 
     let auth = Auth::new(db.clone(), Lockout::default().accounts(5, 300).addresses(15, 300))
-        .admin_group("admin")
         .secure_cookies(!cfg.dev)                        // false only for local http
         .totp_issuer("Acme Ops")
         .login_shell(login_shell)                        // §3

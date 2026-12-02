@@ -89,6 +89,10 @@ is easy to miss in a diff.
   `.table(Table::new(&engine, "tag"))`, `.entity_with("post", |t| t.per_page(10))` →
   `.table(Table::new(&engine, "post").per_page(10))`
   ([MIGRATION-0.6.md §7](docs/MIGRATION-0.6.md#7-admin-lists-a-table)).
+- **`Auth::admin_group` and `Auth::admin_group_name` are removed.** They only set the default of
+  `profile_managers`, which now defaults to `["admin"]` itself. **Upgrade:**
+  `.admin_group("x")` → `.profile_managers(["x"])`; drop it if it was `"admin"`
+  ([MIGRATION-0.6.md §8](docs/MIGRATION-0.6.md#8-authadmin_group-is-gone-name-the-managers)).
 
 ### Added
 

@@ -66,7 +66,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 // The superadmin group name is the app's choice — a constant here, but it could come from config.
-// **Use the one name everywhere**: the gate / `admin_group`, the boot-time seeder, and break-glass
+// **Use the one name everywhere**: the gate / `profile_managers`, the boot-time seeder, and break-glass
 // recovery. If those three ever disagree, an "admin" is created outside the group the gate checks.
 const ADMIN_GROUP: &str = "superadmin";
 
@@ -120,7 +120,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let crud_db = db.clone(); // …and the accounts panel writes to the same tables
     let auth = Auth::new(db, lockout)
         .secure_cookies(false) // local http, so no `Secure` attribute
-        .admin_group(ADMIN_GROUP)
+        .profile_managers([ADMIN_GROUP])
         // Session clocks left at the library defaults: 7 days absolute, 8 hours idle. Changing your
         // password (or a manager resetting it) signs every other session out; "Sign out other sessions"
         // on /profile does it on demand. See `session_ttl_secs` / `session_idle_secs`.

@@ -705,7 +705,6 @@ type PasswordCheck = Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>
 
 struct Inner {
     db: DatabaseConnection,
-    admin_group: String,
     cookie_name: String,
     secure_cookies: bool,
     /// `SameSite=Lax` instead of `Strict` (see [`Auth::same_site_lax`]).
@@ -725,8 +724,8 @@ struct Inner {
     profile_shell: ProfileShell,
     /// Optional app-owned section rendered below password/2FA on the self profile page.
     profile_extra: Option<ProfileExtra>,
-    /// Groups whose members may reset *other* users' passwords. `None` → fall back to `[admin_group]`.
-    profile_managers: Option<Vec<String>>,
+    /// Groups whose members may manage *other* users' credentials (see [`Auth::profile_managers`]).
+    profile_managers: Vec<String>,
     /// Issuer label shown in authenticator apps for TOTP enrolment (the `otpauth://` URL / QR).
     totp_issuer: String,
     /// Name of the double-submit CSRF cookie (see [`crate::csrf`]).
@@ -1145,13 +1144,13 @@ impl Inner {
 
     /// The groups that may reset *other* users' passwords: the configured manager groups, defaulting
     /// to the admin group.
-    fn manager_groups(&self) -> Vec<String> {
-        self.profile_managers.clone().unwrap_or_else(|| vec![self.admin_group.clone()])
+    fn manager_groups(&self) -> &[String] {
+        &self.profile_managers
     }
 
     /// Whether `who` may manage *someone else's* profile (i.e. is in a manager group).
     fn can_manage_others(&self, who: &Identity) -> bool {
-        who.in_any_group(&self.manager_groups())
+        who.in_any_group(self.manager_groups())
     }
 
     /// A page in the app's profile shell, handed the request so the shell can render its chrome.
@@ -1382,7 +1381,6 @@ impl Auth {
         Self {
             inner: Arc::new(Inner {
                 db,
-                admin_group: "admin".into(),
                 cookie_name: DEFAULT_COOKIE.into(),
                 secure_cookies: true,
                 same_site_lax: false,
@@ -1393,7 +1391,7 @@ impl Auth {
                 login_shell: Arc::new(default_login_shell),
                 profile_shell: Arc::new(default_profile_shell),
                 profile_extra: None,
-                profile_managers: None,
+                profile_managers: vec!["admin".into()],
                 totp_issuer: "relativelylight".into(),
                 csrf_cookie: crate::csrf::Csrf::new().cookie().to_string(),
                 csrf_reject: None,
@@ -1519,20 +1517,16 @@ impl Auth {
         self.with(|i| i.error_observer = Some(observer))
     }
 
-    /// Group whose members may reset other users' passwords (used later). Default `"admin"`.
-    pub fn admin_group(self, name: impl Into<String>) -> Self {
-        self.with(|i| i.admin_group = name.into())
-    }
-
-    /// Groups whose members may manage *other* users' profiles (password resets) on the profile page.
-    /// Defaults to `[admin_group]`; set this to broaden or override it. A user can always manage their
-    /// own profile regardless.
+    /// Groups whose members may manage *other* users' credentials on `/profile/{id}` (reset a
+    /// password, turn 2FA off, remove passkeys). Default `["admin"]`; this replaces it. Use the group
+    /// your gates and [`make_admin`](crate::auth::make_admin) name. A user can always manage their own
+    /// profile.
     pub fn profile_managers<I, S>(self, groups: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.with(|i| i.profile_managers = Some(groups.into_iter().map(Into::into).collect()))
+        self.with(|i| i.profile_managers = groups.into_iter().map(Into::into).collect())
     }
 
     /// The issuer label authenticator apps show for TOTP 2FA (default `"relativelylight"`). Usually
@@ -1670,11 +1664,6 @@ impl Auth {
         self.inner.csrf()
     }
 
-    /// The configured admin group name.
-    pub fn admin_group_name(&self) -> &str {
-        &self.inner.admin_group
-    }
-
     /// The configured session cookie name.
     pub fn session_cookie_name(&self) -> &str {
         &self.inner.cookie_name
@@ -1693,7 +1682,7 @@ impl Auth {
     }
 
     /// Whether `who` may reset *other* users' passwords — i.e. belongs to a profile-manager group
-    /// (default `[admin_group]`, set with [`profile_managers`](Auth::profile_managers)). Handy for
+    /// ([`profile_managers`](Auth::profile_managers), default `["admin"]`). Handy for
     /// deciding whether to show an admin-only "reset password" link.
     pub fn can_manage_others(&self, who: &Identity) -> bool {
         self.inner.can_manage_others(who)

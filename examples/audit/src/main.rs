@@ -98,7 +98,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let auth = Auth::new(db.clone(), Lockout::default())
         .secure_cookies(false)
-        .admin_group(ADMIN_GROUP)
+        .profile_managers([ADMIN_GROUP])
         // The library renders login/profile as *fragments*; without these two the app gets the bare
         // default document and `auth`'s Bootstrap-classed validation errors show up as unstyled text.
         .login_shell(|form, _req| page("Log in", None, form))
