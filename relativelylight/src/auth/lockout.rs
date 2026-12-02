@@ -3,10 +3,10 @@
 //! (HTTP Basic on a machine endpoint). An API key counts against the address inside
 //! [`Auth::identify_key`](crate::auth::Auth::identify_key). See `docs/AUTH.md` §5e.
 //!
-//! Two counters, two tables, two deliberately separate types: [`UsernameLockout`](crate::auth::lockout::UsernameLockout) keyed by account
-//! name and [`IpLockout`](crate::auth::lockout::IpLockout) keyed by source address. They do the same arithmetic today and are expected
-//! to diverge (a username whitelist wants regexes, an address whitelist wants CIDRs), so they don't
-//! share an implementation.
+//! Two counters, two tables, two deliberately separate types: [`UsernameLockout`](crate::auth::lockout::UsernameLockout)
+//! keyed by account name and [`IpLockout`](crate::auth::lockout::IpLockout) keyed by source address.
+//! What each counts and exempts is its own (only an address has a whitelist); the rows and the
+//! arithmetic under them are one private `Counter`.
 //!
 //! **The rule.** A failure upserts the row (`failures += 1`, `last_failure_at = now`) *unless* the key
 //! is already at the limit — a locked key records nothing, so an attacker can't push the expiry out.
@@ -29,7 +29,7 @@
 use ipnet::IpNet;
 use sea_orm::ActiveValue::Set;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, IntoActiveModel,
+    ColumnTrait, DatabaseConnection, DbErr, EntityTrait, Iterable, PrimaryKeyToColumn, PrimaryKeyTrait,
     QueryFilter,
 };
 use std::net::IpAddr;
@@ -47,39 +47,15 @@ use std::sync::Arc;
 /// at the edge by
 /// [`resolve_real_ip`](crate::middleware::resolve_real_ip), which every consumer in this crate shares. An
 /// app's own surfaces pass an address to [`IpLockout`] themselves.
-/// **`#[non_exhaustive]`**: start from [`Lockout::default`] and set what you want, either by assignment
-/// or with the builders below. A struct literal would break the day this grows a knob, and it has already
-/// lost one (`trust_proxy` moved to the address middleware).
+///
+/// Start from [`Lockout::default`] and set what you want with the builders below.
 #[derive(Clone, Debug)]
-#[non_exhaustive]
 pub struct Lockout {
-    /// Failed logins for one account name before it is locked (`0` = never).
-    pub username_after: u32,
-    /// How long that account stays locked, in seconds — and, equivalently, how much silence resets its
-    /// counter. Clamped to at least 1: a zero duration means the lock expires the moment it is taken,
-    /// so disable a counter with `username_after: 0` (which writes no rows) rather than a zero here.
-    pub username_duration_secs: i64,
-    /// Failed credential checks from one address before it is locked (`0` = never).
-    pub ip_after: u32,
-    /// How long that address stays locked, in seconds (see [`username_duration_secs`] for what a zero
-    /// does). The two windows are independent: an address is a coarser subject than an account, so it
-    /// is usually worth a different one.
-    ///
-    /// [`username_duration_secs`]: Lockout::username_duration_secs
-    pub ip_duration_secs: i64,
-    /// Addresses that are **never** locked out, as CIDRs — your office range, a monitoring probe, the
-    /// host a fleet of devices NATs through. Build it with [`net::parse_nets`](crate::net::parse_nets),
-    /// which accepts bare addresses as single hosts and takes IPv4 and IPv6 (an IPv4-mapped rule
-    /// matches a plain IPv4 client and vice versa, so it cannot matter how the address reached us).
-    ///
-    /// An whitelisted address is neither counted nor checked — on *every* surface, this module's and
-    /// the app's, since both go through [`IpLockout`]. It does not exempt the **account** counter: an
-    /// whitelisted office can still lock one account by guessing at it, which is the point (the
-    /// address list is there so one shared address can't take everyone down with it).
-    ///
-    /// Empty by default. There is deliberately no username whitelist: an account that must never be
-    /// locked out is an account whose password can be guessed at forever.
-    pub ip_whitelist: Vec<IpNet>,
+    pub(crate) username_after: u32,
+    pub(crate) username_duration_secs: i64,
+    pub(crate) ip_after: u32,
+    pub(crate) ip_duration_secs: i64,
+    pub(crate) ip_whitelist: Vec<IpNet>,
 }
 
 impl Default for Lockout {
@@ -95,7 +71,9 @@ impl Default for Lockout {
 }
 
 impl Lockout {
-    /// Failures per **account name** before it locks, and for how long (`0` failures = never lock).
+    /// Failures per **account name** before it locks, and for how long: the lock lasts
+    /// `duration_secs` after the last failure, and as much silence resets the count. `0` failures
+    /// switches the counter off (nothing read or written); a duration is at least 1 second.
     pub fn accounts(mut self, after: u32, duration_secs: i64) -> Self {
         self.username_after = after;
         self.username_duration_secs = duration_secs;
@@ -111,8 +89,10 @@ impl Lockout {
         self
     }
 
-    /// Addresses never locked out, as CIDRs — see [`ip_whitelist`](Lockout::ip_whitelist). Build the list
-    /// with [`net::parse_nets`](crate::net::parse_nets).
+    /// Addresses **never** locked out or counted, on every surface, as CIDRs: an office range, a
+    /// monitoring probe. Build the list with [`net::parse_nets`](crate::net::parse_nets); a rule
+    /// matches an address however it arrived (IPv4-mapped or plain). It does not exempt the account
+    /// counter, and there is no username whitelist (`docs/AUTH.md` §5e).
     pub fn whitelist(mut self, nets: Vec<ipnet::IpNet>) -> Self {
         self.ip_whitelist = nets;
         self
@@ -204,29 +184,18 @@ fn counter_fields<E: sea_orm::EntityTrait>(
 /// [`Auth::username_lockout`](crate::auth::Auth::username_lockout) so the app's own credential checks
 /// share the login form's budget.
 #[derive(Clone, Debug)]
-pub struct UsernameLockout {
-    db: DatabaseConnection,
-    after: u32,
-    duration: i64,
-}
+pub struct UsernameLockout(Counter<username_entity::Entity>);
 
 impl UsernameLockout {
     pub(crate) fn new(db: DatabaseConnection, after: u32, duration_secs: i64) -> Self {
-        Self { db, after, duration: duration_secs.max(1) }
+        Self(Counter::new(db, after, duration_secs))
     }
 
     /// Seconds until this account may be checked again, or `None` if it isn't locked. A pure read:
     /// call it *before* looking at the submitted secret, so a locked account costs no argon2 work and
     /// the answer says nothing about whether it exists.
     pub async fn locked(&self, username: &str) -> Option<i64> {
-        if self.after == 0 {
-            return None;
-        }
-        let row = username_entity::Entity::find_by_id(normalize_username(username))
-            .one(&self.db)
-            .await
-            .ok()??;
-        retry_after(row.failures, row.last_failure_at, self.after, self.duration)
+        self.0.locked(normalize_username(username)).await
     }
 
     /// Record one **checked and rejected** credential. Returns whether this failure is the one that
@@ -235,52 +204,19 @@ impl UsernameLockout {
     /// Never record an attempt you refused for another reason — no credential presented, a failed CSRF
     /// check, or one already locked out — or a third party can spend someone else's budget.
     pub async fn record_failure(&self, username: &str) -> bool {
-        if self.after == 0 {
-            return false;
-        }
-        let (key, now) = (normalize_username(username), crate::auth::now_secs());
-        let existing = username_entity::Entity::find_by_id(key.clone()).one(&self.db).await.ok().flatten();
-        let at = existing.as_ref().map(|r| (r.failures, r.last_failure_at));
-        let Some(n) = next_count(at, self.after, self.duration, now) else { return false };
-        match existing {
-            Some(row) => {
-                let mut am = row.into_active_model();
-                am.failures = Set(n);
-                am.last_failure_at = Set(now);
-                let _ = am.update(&self.db).await;
-            }
-            None => {
-                let am = username_entity::ActiveModel { username: Set(key), failures: Set(1), last_failure_at: Set(now) };
-                // A concurrent first failure may have inserted it already: under-counting by one at
-                // most, the safe direction.
-                let _ = username_entity::Entity::insert(am).on_conflict_do_nothing().exec(&self.db).await;
-            }
-        }
-        n as u32 >= self.after
+        self.0.record_failure(normalize_username(username)).await
     }
 
     /// Forget this account's failures — a successful check, or an operator unlock.
     pub async fn clear(&self, username: &str) {
-        let _ = username_entity::Entity::delete_by_id(normalize_username(username))
-            .exec(&self.db)
-            .await;
+        self.0.clear(normalize_username(username)).await
     }
 
     /// Delete rows whose lockout has expired. Optional for correctness (an expired row reads as absent
     /// and resets itself on the next failure) — this just keeps the table, and the admin panel, clean.
     /// Returns the number of rows removed.
     pub async fn prune(&self) -> Result<u64, DbErr> {
-        let cutoff = crate::auth::now_secs() - self.duration;
-        let res = username_entity::Entity::delete_many()
-            .filter(username_entity::Column::LastFailureAt.lt(cutoff))
-            .exec(&self.db)
-            .await?;
-        Ok(res.rows_affected)
-    }
-
-    /// The configured `(after, duration_secs)`.
-    pub fn limits(&self) -> (u32, i64) {
-        (self.after, self.duration)
+        self.0.prune().await
     }
 }
 
@@ -288,9 +224,7 @@ impl UsernameLockout {
 /// bearer token) and the only thing that catches username spraying.
 #[derive(Clone, Debug)]
 pub struct IpLockout {
-    db: DatabaseConnection,
-    after: u32,
-    duration: i64,
+    counter: Counter<ip_entity::Entity>,
     /// Never-locked-out networks (`Arc` so cloning the handle stays cheap).
     whitelist: Arc<Vec<IpNet>>,
 }
@@ -302,7 +236,7 @@ impl IpLockout {
         duration_secs: i64,
         whitelist: Vec<IpNet>,
     ) -> Self {
-        Self { db, after, duration: duration_secs.max(1), whitelist: Arc::new(whitelist) }
+        Self { counter: Counter::new(db, after, duration_secs), whitelist: Arc::new(whitelist) }
     }
 
     /// Whether this address is on the whitelist, and so never locked out or counted. Also the
@@ -311,65 +245,134 @@ impl IpLockout {
         crate::net::in_nets(&self.whitelist, ip)
     }
 
-    /// Seconds until this address may be checked again, or `None` if it isn't locked (also `None` for
-    /// an unknown address — there is nothing to key on). Pass the **real** client address.
-    pub async fn locked(&self, ip: Option<IpAddr>) -> Option<i64> {
-        let ip = ip?;
-        if self.after == 0 || self.whitelisted(ip) {
+    /// Seconds until this address may be checked again, or `None` if it isn't locked. Pass the
+    /// **real** client address, the `RealIp` the middleware resolved.
+    pub async fn locked(&self, ip: IpAddr) -> Option<i64> {
+        if self.whitelisted(ip) {
             return None;
         }
-        let row = ip_entity::Entity::find_by_id(canonical_key(ip)).one(&self.db).await.ok()??;
-        retry_after(row.failures, row.last_failure_at, self.after, self.duration)
+        self.counter.locked(canonical_key(ip)).await
     }
 
     /// Record one checked-and-rejected credential from this address; returns whether it just locked.
-    pub async fn record_failure(&self, ip: Option<IpAddr>) -> bool {
-        let (Some(ip), true) = (ip, self.after > 0) else { return false };
+    pub async fn record_failure(&self, ip: IpAddr) -> bool {
         if self.whitelisted(ip) {
-            return false; // never counted, so an whitelisted address can never accumulate a lockout
+            return false; // never counted, so a whitelisted address can never accumulate a lockout
         }
-        let (key, now) = (canonical_key(ip), crate::auth::now_secs());
-        let existing = ip_entity::Entity::find_by_id(key.clone()).one(&self.db).await.ok().flatten();
-        let at = existing.as_ref().map(|r| (r.failures, r.last_failure_at));
-        let Some(n) = next_count(at, self.after, self.duration, now) else { return false };
-        match existing {
-            Some(row) => {
-                let mut am = row.into_active_model();
-                am.failures = Set(n);
-                am.last_failure_at = Set(now);
-                let _ = am.update(&self.db).await;
-            }
-            None => {
-                let am = ip_entity::ActiveModel { ip: Set(key), failures: Set(1), last_failure_at: Set(now) };
-                let _ = ip_entity::Entity::insert(am).on_conflict_do_nothing().exec(&self.db).await;
-            }
-        }
-        n as u32 >= self.after
+        self.counter.record_failure(canonical_key(ip)).await
     }
 
     /// Forget this address's failures. **Not** called on a successful check: one valid credential
     /// shouldn't refund the budget a spraying source is burning.
     pub async fn clear(&self, ip: IpAddr) {
-        let _ = ip_entity::Entity::delete_by_id(canonical_key(ip)).exec(&self.db).await;
+        self.counter.clear(canonical_key(ip)).await
     }
 
     /// Delete rows whose lockout has expired (see [`UsernameLockout::prune`]).
     pub async fn prune(&self) -> Result<u64, DbErr> {
-        let cutoff = crate::auth::now_secs() - self.duration;
-        let res = ip_entity::Entity::delete_many()
-            .filter(ip_entity::Column::LastFailureAt.lt(cutoff))
-            .exec(&self.db)
-            .await?;
-        Ok(res.rows_affected)
-    }
-
-    /// The configured `(after, duration_secs)`.
-    pub fn limits(&self) -> (u32, i64) {
-        (self.after, self.duration)
+        self.counter.prune().await
     }
 }
 
-// ===================== Shared arithmetic (the only thing the two share) =====================
+/// A counter table: one row per key, its failures and the time of the last.
+trait CounterTable: EntityTrait {
+    const FAILURES: Self::Column;
+    const LAST_FAILURE_AT: Self::Column;
+    fn counts(row: &Self::Model) -> (i32, i64);
+    fn first(key: String, now: i64) -> Self::ActiveModel;
+}
+
+impl CounterTable for username_entity::Entity {
+    const FAILURES: Self::Column = username_entity::Column::Failures;
+    const LAST_FAILURE_AT: Self::Column = username_entity::Column::LastFailureAt;
+    fn counts(row: &Self::Model) -> (i32, i64) {
+        (row.failures, row.last_failure_at)
+    }
+    fn first(key: String, now: i64) -> Self::ActiveModel {
+        username_entity::ActiveModel { username: Set(key), failures: Set(1), last_failure_at: Set(now) }
+    }
+}
+
+impl CounterTable for ip_entity::Entity {
+    const FAILURES: Self::Column = ip_entity::Column::Failures;
+    const LAST_FAILURE_AT: Self::Column = ip_entity::Column::LastFailureAt;
+    fn counts(row: &Self::Model) -> (i32, i64) {
+        (row.failures, row.last_failure_at)
+    }
+    fn first(key: String, now: i64) -> Self::ActiveModel {
+        ip_entity::ActiveModel { ip: Set(key), failures: Set(1), last_failure_at: Set(now) }
+    }
+}
+
+/// The rule of the module docs over one table, keyed by an already-normalized key.
+#[derive(Clone, Debug)]
+struct Counter<E> {
+    db: DatabaseConnection,
+    after: u32,
+    duration: i64,
+    table: std::marker::PhantomData<E>,
+}
+
+impl<E> Counter<E>
+where
+    E: CounterTable,
+    <E::PrimaryKey as PrimaryKeyTrait>::ValueType: From<String>,
+{
+    fn new(db: DatabaseConnection, after: u32, duration_secs: i64) -> Self {
+        Self { db, after, duration: duration_secs.max(1), table: std::marker::PhantomData }
+    }
+
+    async fn locked(&self, key: String) -> Option<i64> {
+        if self.after == 0 {
+            return None;
+        }
+        let row = E::find_by_id(key).one(&self.db).await.ok()??;
+        let (failures, last) = E::counts(&row);
+        retry_after(failures, last, self.after, self.duration)
+    }
+
+    async fn record_failure(&self, key: String) -> bool {
+        if self.after == 0 {
+            return false;
+        }
+        let now = crate::auth::now_secs();
+        let existing = E::find_by_id(key.clone()).one(&self.db).await.ok().flatten();
+        let Some(n) = next_count(existing.as_ref().map(E::counts), self.after, self.duration, now) else {
+            return false;
+        };
+        if existing.is_some() {
+            let _ = E::update_many()
+                .col_expr(E::FAILURES, n.into())
+                .col_expr(E::LAST_FAILURE_AT, now.into())
+                .filter(by_key::<E>(key))
+                .exec(&self.db)
+                .await;
+        } else {
+            // A concurrent first failure may have inserted it already: under-counting by one at
+            // most, the safe direction.
+            let _ = E::insert(E::first(key, now)).on_conflict_do_nothing().exec(&self.db).await;
+        }
+        n as u32 >= self.after
+    }
+
+    async fn clear(&self, key: String) {
+        let _ = E::delete_by_id(key).exec(&self.db).await;
+    }
+
+    async fn prune(&self) -> Result<u64, DbErr> {
+        let cutoff = crate::auth::now_secs() - self.duration;
+        let res = E::delete_many().filter(E::LAST_FAILURE_AT.lt(cutoff)).exec(&self.db).await?;
+        Ok(res.rows_affected)
+    }
+}
+
+/// `primary key = key` for a counter table.
+fn by_key<E: EntityTrait>(key: String) -> sea_orm::sea_query::SimpleExpr {
+    let pk = E::PrimaryKey::iter().next().expect("a counter table has a primary key").into_column();
+    pk.eq(key)
+}
+
+// ===================== The arithmetic =====================
 
 /// The count after one more failure on a key holding `(failures, last_failure_at)`, or `None` to record
 /// nothing: a key locked now is left alone, so continued attempts can't push its expiry out. An expired

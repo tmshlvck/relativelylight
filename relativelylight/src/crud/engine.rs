@@ -206,15 +206,14 @@ pub enum LogicalType {
 /// [`LogicalType`]). The stored value and validation are unaffected — only the admin
 /// table cell and the **form input** change.
 ///
-/// Set it through the [`MetaField`](crate::crud::MetaField) helpers rather than by hand:
-/// `.datetime()`, `.textarea(rows)`, `.radio()`, `.range(min, max, step)`, `.email()`, `.url()`.
+/// Set by the [`MetaField`](crate::crud::MetaField) helpers: `.datetime()`, `.textarea(rows)`,
+/// `.radio()`, `.range(min, max, step)`, `.email()`, `.url()`; published on [`Column::Field`].
 ///
 /// Every variant but [`DateTime`](FieldDisplay::DateTime) affects **only the form input** — a cell keeps
 /// rendering the plain value, because a table row is not a place for a slider.
 ///
 /// A widget that can't render its column is a **render-time error naming the field** (a `Radio` with no
-/// `options`, a `Range` on text, a `Textarea` on a number) rather than a silently different input — see
-/// [`fits`](FieldDisplay::fits).
+/// `options`, a `Range` on text, a `Textarea` on a number) rather than a silently different input.
 ///
 /// **`#[non_exhaustive]`**, for the same reason as [`LogicalType`]: more of these are likely (currency,
 /// percentage, colour, …), and an out-of-crate `match` shouldn't break when one arrives.

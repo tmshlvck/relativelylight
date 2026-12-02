@@ -3,7 +3,7 @@
 //! pass `Open` when nothing needs gating).
 //!
 //! A gate is attached **per model** (so it takes no model argument), is handed the request's
-//! [`Caller`], and returns a [`Decision`](crate::authz::Decision). The engine maps `Allow`/`NeedsLogin`/`Denied` → `200`/`401`/`403`; a
+//! [`Caller`](crate::authz::Caller), and returns a [`Decision`](crate::authz::Decision). The engine maps `Allow`/`NeedsLogin`/`Denied` → `200`/`401`/`403`; a
 //! page handler serves `NeedsLogin` as a redirect to the login page. The gate resolves the caller
 //! itself — the identity-resolving presets live in [`crate::auth`](crate::auth) because they need
 //! an `Auth` handle; `Open` (allow everything) lives here. See `docs/AUTH.md` §6.

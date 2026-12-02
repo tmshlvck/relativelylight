@@ -321,13 +321,13 @@ pub(super) async fn identify(
         // No credential presented, so nothing was checked and nothing is counted (§5e).
         return Err(KeyError::Invalid);
     }
-    if let Some(retry) = inner.ips.locked(Some(ip)).await {
+    if let Some(retry) = inner.ips.locked(ip).await {
         return Err(KeyError::Locked(retry));
     }
     match lookup(inner, token).await {
         Ok(Some(found)) => Ok(found),
         Ok(None) => {
-            inner.ips.record_failure(Some(ip)).await;
+            inner.ips.record_failure(ip).await;
             Err(KeyError::Invalid)
         }
         Err(e) => {

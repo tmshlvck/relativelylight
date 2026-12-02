@@ -5,7 +5,7 @@
 //! [`middleware::resolve_real_ip`](crate::middleware::resolve_real_ip)'s job, and it lives there because
 //! it needs a request. What is left here is the part two unrelated consumers both need and neither should
 //! own: the middleware canonicalizes the address it resolves, and `auth`'s lockout canonicalizes the key it
-//! writes and matches [`Lockout::ip_whitelist`](crate::auth::lockout::Lockout::ip_whitelist) against it.
+//! writes and matches [`Lockout::whitelist`](crate::auth::lockout::Lockout::whitelist) against it.
 //!
 //! The canonicalization matters more than it looks: a dual-stack listener reports an IPv4 client as
 //! `::ffff:a.b.c.d` while a proxy reports `a.b.c.d`. Without folding those together, one client gets two

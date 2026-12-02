@@ -514,18 +514,15 @@ last one"** — a decaying window, not a strict sliding one. ([why](AUTH-SECURIT
 **Configuration is mandatory** — it is an argument to `Auth::new`, not a builder call:
 
 ```rust
-// `Lockout` is #[non_exhaustive]: build from the defaults, which are exactly the values below.
+// Build from the defaults, which are exactly the values below.
 let auth = Auth::new(db, Lockout::default()
     .accounts(10, 900)     // failed logins per account before it locks, and for how long (0 = off)
-    .addresses(100, 900)); // …and per source address (0 = off)
-
-// The fields are public too, so assignment works where a builder would read worse:
-let mut lockout = Lockout::default();
-lockout.ip_whitelist = relativelylight::net::parse_nets(&cfg.office_ranges);
+    .addresses(100, 900)   // …and per source address (0 = off)
+    .whitelist(relativelylight::net::parse_nets(&cfg.office_ranges)));
 ```
 
-`*_after: 0` switches a counter off completely — nothing is read, nothing is written. A `*_duration_secs`
-of `0` is *not* the way to do that: it is clamped to 1 second, so rows are still written and the lock
+`0` failures switches a counter off completely — nothing is read, nothing is written. A duration of
+`0` is *not* the way to do that: it is clamped to 1 second, so rows are still written and the lock
 just expires immediately. The two windows are independent, and the address budget is far looser
 than the account one, since a locked address turns away every caller sharing it (CGNAT, an office
 NAT) ([why](AUTH-SECURITY.md#lockout)).
@@ -535,7 +532,7 @@ resolved (§4). Use the same value for your own logging, audit rows and limits, 
 failed API call from one client land on the **same** row (an IPv4-mapped `::ffff:a.b.c.d` and a plain
 `a.b.c.d` are canonicalized to one key).
 
-**Whitelisting addresses.** `Lockout::ip_whitelist` takes CIDRs (build it with `net::parse_nets`, which
+**Whitelisting addresses.** `Lockout::whitelist` takes CIDRs (build them with `net::parse_nets`, which
 also accepts bare addresses) that are never counted and never locked — an office range, a monitoring
 probe, the host a fleet NATs through. It matches across families and representations, so a rule written
 `::ffff:198.51.100.0/120` covers a client that arrives as plain `198.51.100.9`, and vice versa. The
@@ -544,7 +541,7 @@ exemption applies on **every** surface, this module's and the app's, since both 
 It does *not* exempt the account counter, and there is deliberately **no username whitelist**
 ([why](AUTH-SECURITY.md#lockout)).
 
-Setting `ip_after: 0` turns per-address counting off everywhere, leaving the per-account brake — which
+`.addresses(0, …)` turns per-address counting off everywhere, leaving the per-account brake — which
 still covers the common case of one account being guessed at, just not spraying across many.
 
 **The app's own credential checks share these counters.** An app that authenticates callers itself —

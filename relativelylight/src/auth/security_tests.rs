@@ -2627,7 +2627,7 @@ async fn a_locked_key_ignores_further_failures_and_an_expired_one_starts_over() 
     let (users, ips) = (UsernameLockout::new(fx.db.clone(), 2, 900), IpLockout::new(fx.db.clone(), 2, 900, vec![]));
     let ip: std::net::IpAddr = "192.0.2.7".parse().unwrap();
     assert!(!users.record_failure("alice").await && users.record_failure("alice").await, "locks on the 2nd");
-    assert!(!ips.record_failure(Some(ip)).await && ips.record_failure(Some(ip)).await, "locks on the 2nd");
+    assert!(!ips.record_failure(ip).await && ips.record_failure(ip).await, "locks on the 2nd");
     // The lock is 100 seconds old; another failure must leave it as it is.
     let earlier = now_secs() - 100;
     let db = &fx.db;
@@ -2645,11 +2645,11 @@ async fn a_locked_key_ignores_further_failures_and_an_expired_one_starts_over() 
         ((u.failures, u.last_failure_at), (i.failures, i.last_failure_at))
     };
     set(earlier).await;
-    assert!(!users.record_failure("alice").await && !ips.record_failure(Some(ip)).await);
+    assert!(!users.record_failure("alice").await && !ips.record_failure(ip).await);
     assert_eq!(rows().await, ((2, earlier), (2, earlier)), "locked: nothing recorded, expiry unmoved");
     // Control: expired (last failure past the duration), the next failure counts from one.
     set(now_secs() - 1000).await;
-    assert!(!users.record_failure("alice").await && !ips.record_failure(Some(ip)).await);
+    assert!(!users.record_failure("alice").await && !ips.record_failure(ip).await);
     let ((u, _), (i, _)) = rows().await;
     assert_eq!((u, i), (1, 1), "an expired count starts over");
 }
@@ -2862,8 +2862,8 @@ async fn forwarded_headers_are_ignored_unless_the_app_trusts_a_proxy() {
     for _ in 0..2 {
         fx.post_forwarded("9.9.9.9", "ghost", "wrong").await;
     }
-    assert_eq!(fx.auth.ip_lockout().locked("9.9.9.9".parse().ok()).await, None, "spoof not counted");
-    let peer = fx.auth.ip_lockout().locked("127.0.0.1".parse().ok()).await;
+    assert_eq!(fx.auth.ip_lockout().locked("9.9.9.9".parse().unwrap()).await, None, "spoof not counted");
+    let peer = fx.auth.ip_lockout().locked("127.0.0.1".parse().unwrap()).await;
     assert!(peer.is_some(), "the socket peer was counted instead");
     // …so the lockout follows the real connection, whatever header it sent.
     fx.post_forwarded("1.2.3.4", "alice", PW).await.assert_locked_out(900);
@@ -2883,11 +2883,11 @@ async fn a_trusted_proxy_makes_the_forwarded_hop_the_subject() {
     for _ in 0..2 {
         fx.post_forwarded("198.51.100.9", "ghost", "wrong").await;
     }
-    assert!(fx.auth.ip_lockout().locked("198.51.100.9".parse().ok()).await.is_some());
+    assert!(fx.auth.ip_lockout().locked("198.51.100.9".parse().unwrap()).await.is_some());
     fx.post_forwarded("198.51.100.9", "alice", PW).await.assert_locked_out(900);
     // Another client behind the same proxy is untouched, and the proxy's own address was never counted.
     fx.post_forwarded("203.0.113.7", "alice", PW).await.assert_redirect("/");
-    assert_eq!(fx.auth.ip_lockout().locked("127.0.0.1".parse().ok()).await, None, "peer not counted");
+    assert_eq!(fx.auth.ip_lockout().locked("127.0.0.1".parse().unwrap()).await, None, "peer not counted");
 }
 
 #[tokio::test]
@@ -2924,14 +2924,14 @@ async fn an_apps_own_middleware_can_supply_the_address() {
         fx.post_cdn("198.51.100.9", "ghost", "wrong").await;
     }
     assert!(
-        fx.auth.ip_lockout().locked("198.51.100.9".parse().ok()).await.is_some(),
+        fx.auth.ip_lockout().locked("198.51.100.9".parse().unwrap()).await.is_some(),
         "the CDN's address is what got counted"
     );
     fx.post_cdn("198.51.100.9", "alice", PW).await.assert_locked_out(900);
     // A different client through the same CDN is unaffected…
     fx.post_cdn("203.0.113.7", "alice", PW).await.assert_redirect("/");
     // …and the socket peer was never the subject, since the app's middleware never looks at it.
-    assert_eq!(fx.auth.ip_lockout().locked("127.0.0.1".parse().ok()).await, None);
+    assert_eq!(fx.auth.ip_lockout().locked("127.0.0.1".parse().unwrap()).await, None);
 }
 
 #[tokio::test]
@@ -2995,10 +2995,10 @@ async fn a_whitelisted_address_is_never_locked_out_however_it_arrives() {
         assert!(ips.whitelisted(addr), "{exempt} is on the list");
         // Failures are neither counted nor checked, however many arrive…
         for _ in 0..5 {
-            assert!(!ips.record_failure(Some(addr)).await, "{exempt} never trips");
+            assert!(!ips.record_failure(addr).await, "{exempt} never trips");
             fx.post_forwarded(exempt, "ghost", "wrong").await;
         }
-        assert_eq!(ips.locked(Some(addr)).await, None, "{exempt} is not locked");
+        assert_eq!(ips.locked(addr).await, None, "{exempt} is not locked");
         // …and a good login from there still works.
         fx.post_forwarded(exempt, "alice", PW).await.assert_redirect("/");
     }
@@ -3029,10 +3029,10 @@ async fn one_client_is_one_row_whether_it_arrives_mapped_or_plain() {
     let mapped: std::net::IpAddr = "::ffff:203.0.113.7".parse().unwrap();
     let plain: std::net::IpAddr = "203.0.113.7".parse().unwrap();
 
-    assert!(!ips.record_failure(Some(mapped)).await);
-    assert!(ips.record_failure(Some(plain)).await, "the second failure trips — one shared row");
-    assert!(ips.locked(Some(mapped)).await.is_some(), "locked when asked in mapped form");
-    assert!(ips.locked(Some(plain)).await.is_some(), "and in plain form");
+    assert!(!ips.record_failure(mapped).await);
+    assert!(ips.record_failure(plain).await, "the second failure trips — one shared row");
+    assert!(ips.locked(mapped).await.is_some(), "locked when asked in mapped form");
+    assert!(ips.locked(plain).await.is_some(), "and in plain form");
     let rows = lockout::ip_entity::Entity::find().all(&fx.db).await.unwrap();
     assert_eq!(rows.len(), 1, "one row");
     assert_eq!(rows[0].ip, "203.0.113.7", "stored canonicalized");
@@ -3087,15 +3087,14 @@ async fn the_ip_counter_brakes_credentials_that_name_no_account() {
     // counted against — this is the app's path, with the address the app resolved.
     let fx = Fx::with_lockout(Lockout { ip_after: 3, ip_duration_secs: 900, ..Lockout::default() }).await;
     let ips = fx.auth.ip_lockout();
-    let client: Option<std::net::IpAddr> = "198.51.100.9".parse().ok();
+    let client: std::net::IpAddr = "198.51.100.9".parse().unwrap();
 
     for i in 1..=2 {
         assert!(!ips.record_failure(client).await, "failure {i} under the limit");
     }
     assert!(ips.record_failure(client).await, "the 3rd trips it");
     assert!(ips.locked(client).await.is_some());
-    assert_eq!(ips.locked("198.51.100.10".parse().ok()).await, None, "another client is free");
-    assert_eq!(ips.locked(None).await, None, "an unknown address can't be keyed on");
+    assert_eq!(ips.locked("198.51.100.10".parse().unwrap()).await, None, "another client is free");
 }
 
 #[tokio::test]

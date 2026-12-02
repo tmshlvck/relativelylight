@@ -819,7 +819,7 @@ async fn login_opening(
     let Some(rt) = runtime(inner) else {
         return Err(StatusCode::NOT_FOUND.into_response());
     };
-    if let Some(retry) = inner.ips.locked(Some(client_ip)).await {
+    if let Some(retry) = inner.ips.locked(client_ip).await {
         let (jar, page) = super::login_page(inner, req, jar, Some(&super::lockout_message(retry)));
         return Err(super::too_many_attempts(retry, jar, page));
     }
@@ -893,7 +893,7 @@ pub(super) async fn login_finish(
     let refused = match rt.finish_login(&inner, &form.passkey_challenge, &form.passkey_response).await {
         Ok(v) => Ok(v),
         Err(LoginFail::Invalid) => {
-            inner.ips.record_failure(Some(client_ip)).await;
+            inner.ips.record_failure(client_ip).await;
             Err((StatusCode::UNAUTHORIZED, NOT_IN.to_string()))
         }
         Err(LoginFail::Expired) => {

@@ -100,6 +100,12 @@ is easy to miss in a diff.
   signing the account's sessions out, which the manager's page does. `recovery::issue`,
   `api_key::mint` / `revoke` and every `meta_model()` stay. **Upgrade:** none expected; an app
   that used one sends the operator to `/profile/{id}`.
+- **`Lockout` is configured only by its builders** (`accounts`, `addresses`, `whitelist`); its
+  fields are private. `IpLockout::locked` / `record_failure` take an `IpAddr` instead of an
+  `Option<IpAddr>`, and the unused `limits()` of both counters is gone. The two counters now share
+  one implementation of their rows. **Upgrade:** `lockout.ip_after = n` →
+  `.addresses(n, secs)`, `ips.locked(Some(ip))` → `ips.locked(ip)`
+  ([MIGRATION-0.6.md §9](docs/MIGRATION-0.6.md#9-lockout-is-configured-by-its-builders-iplockout-takes-an-address)).
 
 ### Added
 

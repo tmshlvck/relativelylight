@@ -195,7 +195,25 @@ Auth::new(db, lockout).profile_managers(["superadmin"])
 
 An app on the default `"admin"` drops the call.
 
-## 9. New: labels from other tables, and `Crud::check`
+## 9. `Lockout` is configured by its builders; `IpLockout` takes an address
+
+`Lockout`'s fields are private: `accounts(after, secs)`, `addresses(after, secs)` and
+`whitelist(nets)` set them, and they were already the documented way.
+
+```rust
+// 0.5
+let mut lockout = Lockout::default();
+lockout.ip_after = 50;
+lockout.ip_whitelist = net::parse_nets(&ranges);
+// 0.6
+let lockout = Lockout::default().addresses(50, 900).whitelist(net::parse_nets(&ranges));
+```
+
+`IpLockout::locked` and `IpLockout::record_failure` take an `IpAddr` where they took an
+`Option<IpAddr>`: the `RealIp` the middleware resolves is always there. `ips.locked(Some(ip))`
+becomes `ips.locked(ip)`. `UsernameLockout::limits` and `IpLockout::limits` are removed.
+
+## 10. New: labels from other tables, and `Crud::check`
 
 Nothing to change for this one, but it is what 0.6 offers where an app worked around labels before:
 

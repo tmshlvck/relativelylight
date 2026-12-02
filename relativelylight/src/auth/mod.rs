@@ -815,7 +815,7 @@ impl Inner {
     /// [`RealIp`](crate::middleware::RealIp), resolved once at the edge.
     async fn locked_out(&self, username: &str, ip: std::net::IpAddr) -> Option<i64> {
         let by_user = self.usernames.locked(username).await;
-        let by_ip = self.ips.locked(Some(ip)).await;
+        let by_ip = self.ips.locked(ip).await;
         match (by_user, by_ip) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
@@ -826,7 +826,7 @@ impl Inner {
     /// called for an attempt we actually *checked*.
     async fn record_failure(&self, username: &str, ip: std::net::IpAddr) {
         self.usernames.record_failure(username).await;
-        self.ips.record_failure(Some(ip)).await;
+        self.ips.record_failure(ip).await;
     }
 
     /// Whether a new password is strong enough, per the configured policy (`None` when checking is
@@ -1519,7 +1519,7 @@ impl Auth {
 
     /// Groups whose members may manage *other* users' credentials on `/profile/{id}` (reset a
     /// password, turn 2FA off, remove passkeys). Default `["admin"]`; this replaces it. Use the group
-    /// your gates and [`make_admin`](crate::auth::make_admin) name. A user can always manage their own
+    /// your gates and [`make_admin`] name. A user can always manage their own
     /// profile.
     pub fn profile_managers<I, S>(self, groups: I) -> Self
     where

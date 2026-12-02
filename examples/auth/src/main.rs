@@ -655,7 +655,7 @@ async fn whoami(
     };
     // No resolution to do and no proxy flag to remember: `RealIp` is the address the middleware already
     // worked out, which is by construction the one `/login` counted against. That's the point of it.
-    if let Some(retry) = locked(&app, &username, Some(ip)).await {
+    if let Some(retry) = locked(&app, &username, ip).await {
         // Refused without looking at the password: no argon2 work, and no hint about the account.
         return (
             StatusCode::TOO_MANY_REQUESTS,
@@ -677,7 +677,7 @@ async fn whoami(
     let ok = user.as_ref().is_some_and(|u| auth::verify_password(&u.password_hash, &password));
     if !ok {
         let by_user = app.usernames.record_failure(&username).await;
-        let by_ip = app.ips.record_failure(Some(ip)).await;
+        let by_ip = app.ips.record_failure(ip).await;
         if by_user || by_ip {
             println!("locked out: {username} / {ip} (too many failed checks)");
         }
@@ -688,7 +688,7 @@ async fn whoami(
 }
 
 /// The longer of the account's and the address's remaining lockout, if either is locked.
-async fn locked(app: &AppState, username: &str, ip: Option<IpAddr>) -> Option<i64> {
+async fn locked(app: &AppState, username: &str, ip: IpAddr) -> Option<i64> {
     let (by_user, by_ip) = (app.usernames.locked(username).await, app.ips.locked(ip).await);
     match (by_user, by_ip) {
         (Some(a), Some(b)) => Some(a.max(b)),
