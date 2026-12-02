@@ -510,8 +510,9 @@ fn is_patterned(password: &str) -> bool {
     false
 }
 
-/// A [`PasswordPolicy`] as a plain string predicate, for the crud write path:
-/// `user.field("password_hash").validate_str(validate::password(policy))`.
+/// A [`PasswordPolicy`] as a plain string predicate, for a password column of an app's own table:
+/// `m.field("password_hash").validate_str(validate::password(policy))`. The accounts panel's is set
+/// by `auth::user::meta_model(&auth)`, from the policy given to `Auth`.
 ///
 /// The order of the crud pipeline is **coerce → validate → transform**, so this sees the *plaintext*
 /// the form submitted, before [`MetaField::password`](crate::crud::MetaField::password)'s

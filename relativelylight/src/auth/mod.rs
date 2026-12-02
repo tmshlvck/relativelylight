@@ -9,23 +9,10 @@
 //! [`UserReadGroupWrite`]) implement it by resolving the identity with an `Auth` handle and
 //! returning a [`Decision`] the caller renders.
 //!
-//! Implemented: the `user`/`session`/`group`/`user_group` SeaORM models, argon2id hashing, a
-//! login/logout flow with an opaque server-side session cookie (via `axum-extra`'s `CookieJar`),
-//! **TOTP two-factor authentication** (a second-factor step at login, plus self-service enrolment /
-//! disable on the profile page and a manager disable for other users), on-demand [`Auth::identify`](crate::auth::Auth::identify),
-//! the gate presets ([`UserReadWrite`], [`UserReadGroupWrite`], [`GroupReadWrite`]), a self-service
-//! **profile / password-change** page plus a manager reset (`GET/POST /profile`,
-//! `GET/POST /profile/{id}` — see [`Auth::routes`]), admin helpers ([`make_admin`] to seed one,
-//! [`reset_admin_access`] for break-glass recovery, [`set_password`], [`add_to_group`], …), and
-//! per-model enforcement in the `crud` HTTP handlers via
-//! `crud::Crud::register`, plus **OIDC single sign-on** (feature `sso`, module [`sso`]:
-//! Google / Okta / corporate, with username- and claim-based group mapping and optional
-//! auto-registration), **API keys** for machine endpoints (module [`api_key`],
-//! [`Auth::identify_key`]), and **passkeys** (feature `passkeys`, module [`passkey`]).
-//!
-//! The session cookie (name configurable, default `rl_session`) carries only an **opaque token** —
-//! the id of a row in the session table; the identity is rebuilt server-side from the DB on each
-//! lookup, and deleting the row revokes it.
+//! The session cookie carries only an **opaque token** — the id of a row in the session table; the
+//! identity is rebuilt server-side from the DB on each lookup, and deleting the row revokes it. The
+//! sign-in ways, 2FA, API keys, the profile pages and the admin helpers are each a section of
+//! `docs/AUTH.md`.
 
 // The handlers and their preambles return `Result<Response, Response>`: an `Err` is the response to
 // send, returned straight away, so its size is no cost worth boxing for.
@@ -428,9 +415,8 @@ pub async fn migrate(db: &DatabaseConnection) -> Result<(), DbErr> {
 }
 
 /// Validate a username before it becomes an identity key. Enforced by [`create_user`] (and thus the
-/// `set_password`/`make_admin` create paths) and by the SSO auto-registration path; apps should also
-/// wire it into the admin form —
-/// `user_mm.field("username").validate_str(relativelylight::auth::valid_username)`.
+/// `set_password`/`make_admin` create paths), by the SSO auto-registration path and by the accounts
+/// panel's [`user::meta_model`].
 ///
 /// Requires a non-empty name of at most 254 bytes with **no whitespace or control characters** —
 /// permissive enough for both plain usernames and email-style names (e.g. an OIDC `email` claim),
@@ -552,14 +538,10 @@ pub async fn remove_from_group(
     Ok(())
 }
 
-/// Make a user an admin: set their password *and* ensure they're a member of the (configurable) admin
-/// group, creating user and group as needed. **Idempotent and safe to run on every start** — the
-/// seed-an-admin call the examples make.
-///
-/// It touches only the password and the group membership: an existing account keeps its `is_active`
-/// flag and its 2FA enrolment, so a boot-time seeder can't strip an admin's authenticator. A brand-new
-/// account is created active (via [`create_user`]). If the point is to *restore* access to a locked-out
-/// admin, use [`reset_admin_access`] — that one is deliberately destructive and operator-run.
+/// The **boot-time seeder**: set the user's password and make them a member of `admin_group`,
+/// creating either as needed. Idempotent; an existing account keeps its `is_active` flag and its 2FA.
+/// To restore a locked-out admin, [`reset_admin_access`]. What each helper touches: AUTH.md §5,
+/// *Admin helpers*.
 pub async fn make_admin(
     db: &DatabaseConnection,
     admin_group: &str,
@@ -573,26 +555,10 @@ pub async fn make_admin(
     add_to_group(db, username, admin_group).await
 }
 
-/// **Break-glass admin recovery** — the one path that re-opens an account, for an app's
-/// `--set-admin-pw`-style CLI flag:
-///
-/// ```ignore
-/// if let Some(pw) = admin_pw_flag {
-///     auth::reset_admin_access(&db, ADMIN_GROUP, "admin", &pw).await?;
-///     return Ok(()); // operator action: set it, then exit
-/// }
-/// ```
-///
-/// Creates the user if missing, then makes sure they can actually get back in: sets the password,
-/// sets `is_active = true`, **clears TOTP 2FA** (both secrets, the replay guard and the recovery codes,
-/// as a user's own disable does), and ensures
-/// admin-group membership. So it is destructive by design — an enrolled authenticator is discarded and
-/// the admin must re-enrol from `/profile`. **Run it from a CLI flag an operator invokes, never on
-/// every start**; the boot-time seeder is [`make_admin`].
-///
-/// Refuses an **SSO** account (`Err`): clearing its `sso_provider` to graft on a local password would
-/// silently take the account out of the identity provider's hands (and its group reconciliation), so
-/// point break-glass at a local username instead.
+/// **Break-glass recovery**, for an operator-invoked CLI flag, never on every start: create the user
+/// if missing, set the password, set `is_active`, **clear TOTP** (secrets, replay guard and recovery
+/// codes) and ensure membership of `admin_group`. Refuses an SSO account (`Err`). The seeder is
+/// [`make_admin`]; what each helper touches: AUTH.md §5, *Admin helpers*.
 pub async fn reset_admin_access(
     db: &DatabaseConnection,
     admin_group: &str,
@@ -1413,8 +1379,8 @@ async fn stamp_login(db: &DatabaseConnection, user_id: i32, totp_step: Option<i6
 /// likes; gates and page handlers call `identify` themselves — there is no middleware. Cheap to
 /// clone (an `Arc` inside), so gates hold their own handle.
 ///
-/// **Finish configuring it before cloning it.** The `with_*`/`*_shell` builders need sole ownership
-/// of the inner `Arc`, so call them all first; only then clone it (into gate presets like
+/// **Finish configuring it before cloning it.** The builders need sole ownership of the inner `Arc`,
+/// so call them all first; only then clone it (into gate presets like
 /// `UserReadWrite::new(&auth)`, `GroupReadWrite::new(&auth, …)`, or `Sso::new(&auth)`). A builder call after a
 /// clone exists will panic.
 #[derive(Clone)]
@@ -1623,7 +1589,7 @@ impl Auth {
     /// victim's session goes quiet, not the full week of
     /// [`session_ttl_secs`](Auth::session_ttl_secs). The clock is `auth_session.last_seen_at`, refreshed
     /// **lazily** — at most once a minute per session — so resolving an identity stays a pure read on
-    /// almost every request, which matters because a gated page resolves it once *per model* it renders.
+    /// almost every request.
     ///
     /// Both clocks apply: a session must be inside the absolute deadline **and** have been used within
     /// the idle window. Set this above your longest plausible "reading a page" gap; setting it above
@@ -1904,9 +1870,9 @@ impl Auth {
     /// groups, one DB round-trip), or `None` if anonymous / expired / inactive. This is the whole of
     /// authn: call it from a gate or a page handler; nothing is injected into the request.
     ///
-    /// Takes only the headers and returns only an identity — **by design**, and worth preserving: a
-    /// gated page resolves the caller once per model it renders, so this has to stay cheap, and anything
-    /// that needed to set a cookie here would have to change every call site. The idle clock is refreshed
+    /// Takes only the headers and returns only an identity — **by design**, and worth preserving: gates
+    /// and pages call it on almost every request, so it has to stay cheap, and anything that needed to
+    /// set a cookie here would have to change every call site. The idle clock is refreshed
     /// with a lazy DB write ([`session_idle_secs`](Auth::session_idle_secs)) precisely so that it doesn't;
     /// the session **id** only ever changes inside a POST handler that already owns its response.
     pub async fn identify(&self, headers: &HeaderMap) -> Option<Identity> {
