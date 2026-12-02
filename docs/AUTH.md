@@ -1275,36 +1275,9 @@ port-scoped), exactly as with the session cookie.
 
 ## 8. Examples
 
-- **[`examples/auth`](../examples/auth/src/main.rs)** — the skeleton of an intranet app.
-  - **The shell:** one shell around every page, the library's included: a navbar with the links the
-    user may follow, and their name opening Profile and Log out (the only links to either).
-  - **The pages:** a dashboard of cards by role, a `/secret` page gated by `identify`, and the
-    accounts panel at `/admin` (§5j: users, groups, everyone's API keys and passkeys, lockouts) for
-    the admin group, with a 403 page for anyone else.
-  - **Two demo accounts:** `admin` and `alice` (not an admin).
-  - **Also:** lockout tuned down to 5 failures per account so it is easy to trip, API keys minted on `/profile` and accepted by `/api/whoami` beside
-  HTTP Basic (§5k), passkeys (§5l; browse to `http://localhost:3000`), and
-  `POST /webhook-secret/rotate` — an app's own sensitive action behind `csrf::enforce` and
-  `Auth::reauthenticate_with` (§5h, §7), reached from a `profile_extra` card, confirmable with
-  a passkey, and answered with `Auth::profile_reply`. SSO is wired in when
-  `SSO_GOOGLE_CLIENT_ID` / `SSO_GOOGLE_CLIENT_SECRET` are set, or any OpenID Connect provider's
-  `SSO_OIDC_ISSUER` / `SSO_OIDC_CLIENT_ID` / `SSO_OIDC_CLIENT_SECRET`
-  ([SSO_TESTING_KEYCLOAK.md](SSO_TESTING_KEYCLOAK.md) sets up Keycloak for it).
-  `--set-admin-pw` is the break-glass path.
-- **[`examples/adminpanel`](../examples/adminpanel/src/main.rs)** — a login-gated `crud::Admin`
-  with CSRF on, content models behind `UserReadGroupWrite` (everyone reads, `admin` writes), the
-  account tables (the library's `meta_model()`s) behind `GroupReadWrite` and shown only to managers,
-  and the password policy from one `PASSWORD_LEVEL` setting. Logins: `admin` and `editor` (read-only).
-- **[`examples/audit`](../examples/audit/src/main.rs)** — one observer on both `Auth` and `Crud` (API
-  key mint and revoke included) and on the app's own API write (`WriteEvent::new`), and a request log
-  built on `RealIp` that names an API-key caller from its handler (`/api/whoami`,
-  `PUT /api/posts/{id}/title`). Its accounts tables, for the admin, show an account edit in the
-  same audit trail.
-
-## 9. Tests — the negative paths
-
-Security behaviour is tested by rejection: `cargo test --all-features` drives the shipped routers
-over in-memory SQLite and asserts the negative cases (bad credentials, unusable sessions, replayed
-codes, refused writes, CSRF), each group with a positive control. What each test file covers is listed
-in [AUTH-SECURITY.md → Tests](AUTH-SECURITY.md#tests--the-negative-paths); a change to login,
-sessions, 2FA, passkeys, the profile pages, a gate or API keys extends them.
+[`examples/auth`](../examples/auth/src/main.rs) is the skeleton of an intranet app with every sign-in
+way and the accounts panel; [`examples/adminpanel`](../examples/adminpanel/src/main.rs) a
+login-gated `crud::Admin`; [`examples/audit`](../examples/audit/src/main.rs) one observer over `Auth`,
+`Crud` and the app's own API write. Each describes itself at the top of its `main.rs`; the list is in
+the [README](../README.md#examples). Security behaviour is tested by rejection:
+[AUTH-SECURITY.md → Tests](AUTH-SECURITY.md#tests--the-negative-paths).

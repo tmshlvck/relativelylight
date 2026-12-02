@@ -382,10 +382,9 @@ fragment, so a fragment rendered before a rotation (or cached) can't go stale.
 
 ## Tests — the negative paths
 
-Explains [AUTH.md §9](AUTH.md#9-tests--the-negative-paths).
-
 The rejection paths are pinned by `cargo test --all-features`, which drives the shipped routers over
-in-memory SQLite:
+in-memory SQLite. A change to login, sessions, 2FA, passkeys, the profile pages, a gate or API keys
+extends them:
 
 - **`auth/security_tests.rs`** — sessions (expired, idle, half-authenticated, deactivated, forged and
   bearer-presented tokens all resolve to anonymous), login, TOTP and its replay guard, recovery codes
