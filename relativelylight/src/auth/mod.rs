@@ -1775,6 +1775,9 @@ impl Auth {
     /// confirmation it leaves on the session is spent here (AUTH.md §5h). A local account with no
     /// factor at all passes, having nothing to ask for. Not lockout-limited — the caller is
     /// authenticated, and counting would let a stolen session lock the real user out (§5e).
+    ///
+    /// Call it **after** checking the rest of the form, as this module's own pages do, so a refused
+    /// value doesn't cost the user the factor they confirmed with.
     pub async fn reauthenticate_with(&self, who: &Identity, proof: &ReauthInput) -> Result<(), String> {
         let Some(user) = target_user(&self.inner, &who.id).await else {
             return Err("Your session is no longer valid — sign in again.".into());
@@ -2489,6 +2492,10 @@ async fn profile_submit(
     // sensitive changes — docs/TODO.md), not a guessing one. Counting it here would also let a stolen
     // session lock the real user out of logging in.
     //
+    let (new, confirm) = (&form.new_password, &form.confirm_password);
+    if let Some(msg) = new_password_error(&inner, new, confirm, &cx.who.username, "Your new password") {
+        return Err(cx.reply(StatusCode::BAD_REQUEST, Err(&msg)).await);
+    }
     // An account with a password proves it with that password. One without (it signs in with a
     // passkey) is *setting* a password, which is a new way in, so it confirms with another factor.
     let proved = match cx.user.has_password_hash() {
@@ -2498,18 +2505,7 @@ async fn profile_submit(
         },
         false => inner.reauth(&cx.user, &cx.who, &form.reauth).await,
     };
-    let error: Option<String> = if let Err(msg) = proved {
-        Some(msg)
-    } else if let Some(msg) = password_pair_error(&form.new_password, &form.confirm_password) {
-        Some(msg.into())
-    } else {
-        // Strength last: the pair check's "they don't match" is more useful than a strength complaint
-        // about a value the user may have mistyped anyway.
-        inner
-            .password_error(&form.new_password, &cx.who.username)
-            .map(|e| format!("Your new password {e}."))
-    };
-    if let Some(msg) = error {
+    if let Err(msg) = proved {
         return Err(cx.reply(StatusCode::BAD_REQUEST, Err(&msg)).await);
     }
 
@@ -2592,12 +2588,6 @@ async fn manage_submit(
     Form(form): Form<ResetForm>,
 ) -> Result<Response, Response> {
     let mut cx = manager_post(&inner, &req, form.csrf.as_deref(), &id).await?;
-    // The manager re-authenticates with their own factor (§5h): a reset is the most valuable thing a
-    // stolen manager session can reach.
-    if let Err(msg) = inner.reauth(&cx.manager, &cx.who, &form.reauth).await {
-        return Err(cx.reply(StatusCode::FORBIDDEN, Err(&msg)).await);
-    }
-
     // An SSO account has no local password to set, so refuse rather than store a hash that can never
     // authenticate — the same rule the self-service page applies to itself. Writing one was never a
     // bypass (`verify_credentials` refuses any `sso_provider` account), but it left a dead credential in
@@ -2612,15 +2602,14 @@ async fn manage_submit(
 
     // The same policy as the self-service page, against the *target's* username — a manager's reset
     // must not be a way around the rule the user themselves has to satisfy.
-    let error: Option<String> = password_pair_error(&form.new_password, &form.confirm_password)
-        .map(String::from)
-        .or_else(|| {
-            inner
-                .password_error(&form.new_password, &cx.target.username)
-                .map(|e| format!("The new password {e}."))
-        });
-    if let Some(msg) = error {
+    let (new, confirm) = (&form.new_password, &form.confirm_password);
+    if let Some(msg) = new_password_error(&inner, new, confirm, &cx.target.username, "The new password") {
         return Err(cx.reply(StatusCode::BAD_REQUEST, Err(&msg)).await);
+    }
+    // Then the manager re-authenticates with their own factor (§5h): a reset is the most valuable
+    // thing a stolen manager session can reach.
+    if let Err(msg) = inner.reauth(&cx.manager, &cx.who, &form.reauth).await {
+        return Err(cx.reply(StatusCode::FORBIDDEN, Err(&msg)).await);
     }
     // A password the manager chose is one the manager knows: the owner is asked to choose their own.
     let written = set_password_hash(&inner.db, cx.target.clone(), &form.new_password, true).await;
@@ -3029,15 +3018,23 @@ async fn target_user(inner: &Inner, id: &str) -> Option<user::Model> {
     user::Entity::find_by_id(uid).one(&inner.db).await.ok().flatten()
 }
 
-/// Adapt a [`PasswordPolicy`](crate::validate::PasswordPolicy) into the stored check, passing the
-/// account's username as context so a password containing it is refused.
-fn password_pair_error(new: &str, confirm: &str) -> Option<&'static str> {
+/// What is wrong with a typed new password for `username`, if anything: the pair first (a "they don't
+/// match" is more useful than a strength complaint about a value that may be mistyped), then the
+/// policy, as `"{subject} {reason}."`. Checked **before** the caller's factor, so a refused password
+/// doesn't spend a code, a passkey challenge or a provider's confirmation.
+fn new_password_error(
+    inner: &Inner,
+    new: &str,
+    confirm: &str,
+    username: &str,
+    subject: &str,
+) -> Option<String> {
     if new.is_empty() {
-        Some("New password cannot be empty.")
+        Some("New password cannot be empty.".into())
     } else if new != confirm {
-        Some("The new passwords do not match.")
+        Some("The new passwords do not match.".into())
     } else {
-        None
+        inner.password_error(new, username).map(|e| format!("{subject} {e}."))
     }
 }
 
@@ -3147,13 +3144,6 @@ mod tests {
         let managers = vec!["admin".into(), "superadmin".into()];
         assert!(admin.in_any_group(&managers));
         assert!(!editor.in_any_group(&managers));
-    }
-
-    #[test]
-    fn password_pair_validation() {
-        assert!(password_pair_error("", "").is_some());
-        assert!(password_pair_error("a", "b").is_some());
-        assert!(password_pair_error("a", "a").is_none());
     }
 
     #[test]

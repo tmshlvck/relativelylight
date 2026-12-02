@@ -178,6 +178,10 @@ is easy to miss in a diff.
 
 ### Fixed
 
+- **A refused new password no longer spends the confirmation.** `POST /profile` and a manager's
+  reset at `/profile/{id}` check the new password (the pair, then the policy) before the
+  re-authentication, so a TOTP code, passkey or provider confirmation still works for the corrected
+  submit.
 - **An SSO confirmation returns to a page that loads.** After a refused submit on `/profile` (an
   API key without confirming first), "Confirm with …" came back to that submit's URL, which answers
   only `POST`: a `405`. `auth`'s pages now name the page to return to in the link (`?back=`), ahead

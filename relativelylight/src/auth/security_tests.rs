@@ -1934,6 +1934,33 @@ async fn the_password_policy_applies_to_a_managers_reset_too() {
     assert!(fx.password_works("victim", OTHER_PW).await);
 }
 
+/// A refused new password doesn't spend the factor that confirmed the change: the password is
+/// checked first, so the same code still confirms the corrected submit. (A spent code is refused when
+/// replayed, which is what would fail here.)
+#[tokio::test]
+async fn a_refused_new_password_does_not_spend_the_confirmation() {
+    let fx = Fx::with(|a| a.profile_managers(["admin"])).await;
+    fx.user_in("boss", "admin").await;
+    let victim = fx.user("victim").await;
+    let secret = fx.enable_totp("boss").await;
+    let cookie = fx.cookie(&fx.session_for("boss").await);
+    let code = totp::current_code(&secret);
+    let reset = |pw: &'static str| {
+        let code = code.clone();
+        let (fx, cookie) = (&fx, &cookie);
+        async move {
+            let body = form(&[("totp_code", &code), ("new_password", pw), ("confirm_password", pw)]);
+            fx.post(&format!("/profile/{victim}"), &body, Some(cookie)).await
+        }
+    };
+    assert_eq!(reset(WEAK_PW).await.status, StatusCode::BAD_REQUEST, "the policy refuses");
+    let res = reset(OTHER_PW).await;
+    assert_eq!(res.status, StatusCode::OK, "the same code still confirms: {}", res.body);
+    assert!(fx.password_works("victim", OTHER_PW).await);
+    // Control: once spent on a change, the code is refused.
+    assert_eq!(reset(OTHER_PW).await.status, StatusCode::FORBIDDEN, "a spent code is refused");
+}
+
 #[tokio::test]
 async fn the_password_policy_can_be_loosened_replaced_or_switched_off() {
     // A library shouldn't dictate this, so all three ways out have to actually work.

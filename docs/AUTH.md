@@ -666,7 +666,9 @@ holding a stolen session entrench ask for a factor again, per request
 
 **Any factor the account has.** A `current_password`, a `totp_code`, or a passkey (§5l) satisfies it;
 the confirm block offers only the factors the account has. A **fresh code is preferred** when
-the account has 2FA, and a code accepted here is **spent** (§5a). Enrolment is the one asymmetric
+the account has 2FA, and a code accepted here is **spent** (§5a), so the module checks the rest of
+the form first: a new password the policy refuses leaves the code, or a provider's confirmation,
+for the corrected submit. Enrolment is the one asymmetric
 case: a *first* enrolment has no active secret to check a code against, so the password is the
 factor; a re-enrolment can use either.
 
