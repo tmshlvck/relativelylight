@@ -399,6 +399,16 @@ impl MetaField {
         self
     }
 
+    /// Drop both [`format_cell`](Self::format_cell) and [`format_view`](Self::format_view), so the
+    /// field is shown as its type is (a number, a date in the viewer's zone, an option's label). For
+    /// a model built elsewhere, such as `auth::user::meta_model(&auth)`, whose `id` links to the
+    /// account's credentials page: `user.field("id").default_format()` shows the plain id.
+    pub fn default_format(&mut self) -> &mut Self {
+        self.format_cell = None;
+        self.format_view = None;
+        self
+    }
+
     /// Attach a string [validator](crate::validate): [`validate`](Self::validate) for a text column.
     ///
     /// ```ignore

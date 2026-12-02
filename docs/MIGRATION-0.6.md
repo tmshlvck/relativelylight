@@ -281,7 +281,16 @@ password with the setting `Auth` already holds.
 `f.validate_str(move |pw| auth.check_password(pw, ""))` (wrapped as before if blank has a meaning).
 The accounts panel needs nothing: `user::meta_model(&auth)` applies it.
 
-## 15. New: labels from other tables, and `Crud::check`
+## 15. Clearing a formatter is `MetaField::default_format()`
+
+`format_cell` and `format_view` are set through their setters (§6), which install a formatter.
+Assigning `None` to the old public fields, to undo one a library model set, is
+`default_format()`, which drops both.
+
+**What can break:** `f.format_cell = None; f.format_view = None;` becomes `f.default_format();`, e.g.
+`user.field("id").default_format()` on `auth::user::meta_model(&auth)` to show the plain id.
+
+## 16. New: labels from other tables, and `Crud::check`
 
 Nothing to change for this one, but it is what 0.6 offers where an app worked around labels before:
 

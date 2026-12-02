@@ -2657,6 +2657,34 @@ async fn a_locked_key_ignores_further_failures_and_an_expired_one_starts_over() 
 /// The accounts panel's search, filters and sort reach only what it shows. A hidden or write-only
 /// text column (the TOTP secret, the password hash) answered "is this in it?" through which rows came
 /// back, so a reader of the panel could spell out another user's TOTP secret a few characters at a time.
+/// The accounts panel's `id` links to the credentials page; an app that puts that link elsewhere
+/// drops it with `default_format`, and the cell is the plain id again.
+#[tokio::test]
+async fn an_app_can_take_the_credentials_link_off_the_accounts_panels_id() {
+    use crate::crud::{Crud, Table, ViewState};
+    let fx = Fx::new().await;
+    fx.user("alice").await;
+    let id = fx.row("alice").await.id;
+    let link = format!("href=\"/profile/{id}\"");
+    let render = |m: crate::crud::MetaModel<user::Entity>| {
+        let db = fx.db.clone();
+        async move {
+            let mut crud = Crud::new(db);
+            crud.register(m, crate::authz::Open);
+            let e = crud.into_engine();
+            Table::new(&e, "auth_user").render_for(&HeaderMap::new(), &ViewState::default()).await.unwrap()
+        }
+    };
+    let html = render(user::meta_model(&fx.auth)).await;
+    assert!(html.contains(&link), "positive control: the library's link is there");
+
+    let mut m = user::meta_model(&fx.auth);
+    m.field("id").default_format();
+    let html = render(m).await;
+    assert!(!html.contains(&link), "the link is gone");
+    assert!(html.contains(&format!("<td>{id}</td>")), "and the id is a plain cell");
+}
+
 #[tokio::test]
 async fn the_accounts_panel_never_searches_filters_or_sorts_by_a_secret() {
     use crate::crud::{Crud, Table, ViewState};

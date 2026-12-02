@@ -223,6 +223,7 @@ pub struct MetaField {
 | `.validate(f)` / `.validate_str(f)` / `.validate_int(f)` | the field's validator ([validation](#validation--transforms)) |
 | `.on_write(f)` / `.on_read(f)` | the storage codec, an inverse pair ([below](#a-columns-way-in-and-out)) |
 | `.format_cell(f)` / `.format_view(f)` | display HTML for a table's cells / where one row is shown ([formatters](#display-formatters--how-a-field-is-shown)) |
+| `.default_format()` | drop both, so the field shows as its type does (on a model built elsewhere, such as `auth`'s) |
 | `.option_labels([…])`, `.options_from::<E>()`, `.options_from_display::<E>()` | how options are shown; the options from an enum |
 | `.datetime()`, `.textarea(n)`, `.radio()`, `.range(…)`, `.email()`, `.url()` | the widget ([overrides](#widget-overrides--picking-the-form-input-per-field)) |
 | `.password()` | a write-only, hashed secret (below) |
@@ -329,7 +330,10 @@ that shows the row uses them:
 | `format_view(closure)` | wherever **one row** is shown: a table's View dialog, and the dialog a relation's link opens ([`picker_view`](#viewing-the-linked-row)) |
 
 They are independent, neither falls back to the other: a long text can be shortened in the listing
-and shown whole in View, and for the same rendering in both you pass the same closure to each. The
+and shown whole in View, and for the same rendering in both you pass the same closure to each.
+`default_format()` drops both, for a model whose formatters were set by someone else: the `id` of
+`auth::user::meta_model(&auth)` links to the credentials page, and
+`user.field("id").default_format()` shows it plain. The
 closure gets a [`FmtCtx`](#a-formatters-context): `value()`, the `row()` (`row()["id"]` is the key a link
 needs while it formats another column) and the request's `headers()`.
 

@@ -172,6 +172,9 @@ is easy to miss in a diff.
   offers only the author's houses (`choices("publisher", [("author", …)])`). The table's dialogs
   offer every house; the rule itself is the database's, a composite foreign key
   `(author_id, publisher_id) → author_publisher`, which refuses a wrong pair from any surface.
+- **`MetaField::default_format()`** drops a field's `format_cell` and `format_view`, so it shows as
+  its type does: how an app undoes a formatter a library model set, such as the credentials link on
+  the accounts panel's `id` ([MIGRATION-0.6.md §15](docs/MIGRATION-0.6.md#15-clearing-a-formatter-is-metafielddefault_format)).
 
 ### Fixed
 
