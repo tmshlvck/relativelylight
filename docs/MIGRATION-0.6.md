@@ -213,7 +213,23 @@ let lockout = Lockout::default().addresses(50, 900).whitelist(net::parse_nets(&r
 `Option<IpAddr>`: the `RealIp` the middleware resolves is always there. `ips.locked(Some(ip))`
 becomes `ips.locked(ip)`. `UsernameLockout::limits` and `IpLockout::limits` are removed.
 
-## 10. New: labels from other tables, and `Crud::check`
+## 10. Three `auth` helpers are gone
+
+- **`Auth::revoke_other_sessions(user_id, keep)`**: the profile page's "Sign out other sessions"
+  (`POST /profile/sessions/revoke`) does it for the caller. An app voiding a user's sessions calls
+  `Auth::revoke_sessions(user_id)`.
+- **`Auth::session_cookie_name()`**: it existed to find the cookie to pass to
+  `revoke_other_sessions`. The setter, `Auth::cookie_name`, stays.
+- **`auth::normalize_blank_user_columns(&db)`**, a cleanup from 0.2 that every reader made optional
+  (a blank counts as absent). To tidy the columns anyway:
+
+  ```sql
+  UPDATE auth_user SET sso_provider = NULL WHERE sso_provider = '';
+  UPDATE auth_user SET totp_secret  = NULL WHERE totp_secret  = '';
+  UPDATE auth_user SET totp_pending = NULL WHERE totp_pending = '';
+  ```
+
+## 11. New: labels from other tables, and `Crud::check`
 
 Nothing to change for this one, but it is what 0.6 offers where an app worked around labels before:
 

@@ -106,6 +106,11 @@ is easy to miss in a diff.
   one implementation of their rows. **Upgrade:** `lockout.ip_after = n` →
   `.addresses(n, secs)`, `ips.locked(Some(ip))` → `ips.locked(ip)`
   ([MIGRATION-0.6.md §9](docs/MIGRATION-0.6.md#9-lockout-is-configured-by-its-builders-iplockout-takes-an-address)).
+- **`Auth::revoke_other_sessions`, `Auth::session_cookie_name` and
+  `auth::normalize_blank_user_columns` are removed.** The profile page's "Sign out other sessions"
+  does the first for the caller, the second only served it, and the third was an optional 0.2
+  cleanup. **Upgrade:** `revoke_sessions(user_id)` for an app voiding sessions; three `UPDATE`s
+  for the cleanup ([MIGRATION-0.6.md §10](docs/MIGRATION-0.6.md#10-three-auth-helpers-are-gone)).
 
 ### Added
 

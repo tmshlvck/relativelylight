@@ -342,9 +342,7 @@ refused. A local (password) account can't be signed into via SSO, and an account
 can't sign in through another. A **blank** `sso_provider` counts as *no* provider, exactly
 like `NULL` ([why](AUTH-SECURITY.md#totp)). Ask `user::Model::sso_key()` / `is_sso()` rather than testing the column — the
 normalization then holds everywhere (password login, the profile page, break-glass recovery, and the SSO
-callback's own account check). `auth::normalize_blank_user_columns(&db)` rewrites blank
-`sso_provider` / `totp_secret` / `totp_pending` values to `NULL` if you want the column tidy;
-idempotent, and optional, since every reader treats a blank as absent.
+callback's own account check).
 
 **Group mapping — union of two tables, reconciled every login.**
 - A **global username-pattern table** — `regexp → [groups]` (`Sso::username_group_rule`) — matched
@@ -612,9 +610,8 @@ including their own previous id. A manager's reset at `POST /profile/{id}` delet
 target's sessions (there is no session of theirs to spare).
 
 **On demand.** `POST /profile/sessions/revoke` — the "Sign out other sessions" button on the profile
-page — deletes the caller's other sessions and keeps the one they're using. The app-facing forms are
-`Auth::revoke_sessions(user_id)` and `Auth::revoke_other_sessions(user_id, keep)`; call them when *your*
-code decides a user's sessions are void (you disabled the account, a group sync removed their access, an
+page — deletes the caller's other sessions and keeps the one they're using. The app-facing form is
+`Auth::revoke_sessions(user_id)`; call it when *your* code decides a user's sessions are void (you disabled the account, a group sync removed their access, an
 operator hit a force-logout). Note that `is_active = false` already denies every request at `identify`,
 so revoking there is tidiness rather than enforcement.
 
