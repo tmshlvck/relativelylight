@@ -43,18 +43,15 @@ URL, verified (and re-authenticated) before it's on.</sub></td>
 
 - **A web admin** (`crud`): `Table` (sortable headers, filters, search, pager, bulk delete, CSV,
   a create/edit `<dialog>`), `Form` for your own pages, and `Admin` composing many tables behind one
-  side panel. Every view is a URL. A relation field can create its missing row in a dialog
-  (nesting), without losing the form, and a relation's label opens the linked row (and its edit
-  form) in a dialog over the page. A form can offer only the rows the app chose, and a write the
-  database refuses comes back in the form, under the field it names. A row's label can be SQL
-  reading other tables (`CZ.66.1234 (Jan Novak)`), shown, sorted and searched with no query of its
-  own.
+  side panel. Every view is a URL. Relation fields pick from large tables, create a missing row
+  and open a linked one in a dialog, without losing the form. A write the database refuses comes
+  back under the field it names, and a row's label can be SQL reading other tables, sorted and
+  searched like a column.
 - **A typed `Engine`** per entity — list/get/create/update/delete, relations by name, validation.
   Publish your own JSON API over it if you need one.
-- **Auth**: sessions, login, TOTP 2FA with recovery codes, lockout, CSRF, OIDC SSO, API
-  keys for machine endpoints (each acting as its owner, minted on `/profile`), passkeys (feature
-  `passkeys`: sign-in without a password, a second factor, an app-wide hardware-binding policy), a
-  sign-in policy as one minimum assurance level, "password change required", and a per-model gate.
+- **Auth**: sessions, login, TOTP 2FA with recovery codes, lockout, CSRF, OIDC SSO, API keys for
+  machine endpoints, passkeys, a sign-in policy as one minimum assurance level, "password change
+  required", and a per-model gate.
 - **Files** (`files`): a streaming upload reader (several files, or a phone's camera), safe download
   responses, and upload-form, preview and thumbnail components. Storage, naming and listing stay yours.
 - **Timezones**: instants stored as integer UTC seconds (dates as a native `DATE`,

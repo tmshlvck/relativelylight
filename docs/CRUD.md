@@ -1005,15 +1005,12 @@ let html = Table::new(&engine, "post")
 
 **What to put in your shell:** Bootstrap 5's CSS, and `crud::CSS` — a few dozen lines Bootstrap
 doesn't cover (mostly the `<dialog>`, whose own `.modal` assumes Bootstrap's JavaScript). It also
-turns on **cross-document view transitions**: since every control is a link and every write a
-`POST` → `303` → `GET`, each is a new page, and a browser that supports them cross-fades from one to
-the next instead of flashing white (a rejected save too: what didn't change fades into itself, the
-messages fade in). It applies to every same-origin page carrying the stylesheet, is off under
-`prefers-reduced-motion`, and an app opts out with `@view-transition { navigation: none; }` after
-it. And, on
-every page with a table or a form, `crud::JS`: it makes the dialogs real modals (see
-[Dialogs and Esc](#dialogs-and-esc)) and drives the [picker](#picker--choosing-from-a-large-relation).
-Everything works without it, only plainer:
+turns on **cross-document view transitions**, so a browser that supports them cross-fades from one
+page to the next instead of flashing white. It applies to every same-origin page carrying the
+stylesheet, is off under `prefers-reduced-motion`, and an app opts out with
+`@view-transition { navigation: none; }` after it. And, on every page with a table or a form,
+`crud::JS`: it makes the dialogs real modals (see [Dialogs and Esc](#dialogs-and-esc)) and drives
+the [picker](#picker--choosing-from-a-large-relation). Everything works without it, only plainer:
 
 ```html
 <link href="…/bootstrap.min.css" rel="stylesheet">
@@ -1459,11 +1456,10 @@ what is [`authz`](AUTH.md)'s job.
 
 ### `Picker` — choosing from a large relation
 
-A relation whose target has more rows than `picker_threshold` can't be a `<select>`: nobody scrolls
-ten thousand options, and the page would ship them all. Instead the field shows the selection as
-badges, with one hidden input per id so the form posts it exactly as a `<select>` would, and a 🔍
-button ("Edit selection") that opens a dialog. The dialog holds an `<iframe>` of the target's own
-table: search, sort and paging, with a radio (to-one) or a checkbox (to-many) per row.
+A relation whose target has more rows than `picker_threshold` is not a `<select>`. The field shows
+the selection as badges, with one hidden input per id (the form posts it as a `<select>` would),
+and a 🔍 button that opens a dialog: an `<iframe>` of the target's own table, with search, sort and
+paging, and a radio (to-one) or a checkbox (to-many) per row.
 
 - The dialog edits a **copy** of the selection, shown as removable chips in its header. That is how
   a row is dropped without finding it again on page 40, and how a to-one is cleared.
