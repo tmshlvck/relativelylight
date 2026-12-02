@@ -16,7 +16,7 @@ deliberately doesn't make.
 
 New here? **[APP.md](APP.md)** builds a whole app end to end (shell, nav bar, login, admin, your own
 pages); this document is the reference for the parts; what the app itself must get right is collected in
-[SECURITY.md](SECURITY.md). Upgrading? **[MIGRATION-0.5.md](MIGRATION-0.5.md)** (and from 0.3, [MIGRATION-0.4.md](MIGRATION-0.4.md)).
+[SECURITY.md](SECURITY.md). Upgrading? **[MIGRATION-0.6.md](MIGRATION-0.6.md)** (and from older releases, [MIGRATION-0.5.md](MIGRATION-0.5.md), [MIGRATION-0.4.md](MIGRATION-0.4.md)).
 
 - [Install & quick start](#install--quick-start)
 - [Configuring a model](#configuring-a-model) — `MetaModel` and its [entity-wide settings](#entity-wide-settings), `MetaField` and its [display formatters](#display-formatters--how-a-field-is-shown), `MetaRelation`
@@ -1475,18 +1475,33 @@ table: search, sort and paging, with a radio (to-one) or a checkbox (to-many) pe
 - **Without JavaScript**, the field still shows its selection and saves it unchanged. The button
   stays hidden.
 
-The crate adds no route, so you serve the picker's page yourself: one `GET` handler, on a path you
-declare once.
+The crate adds no route, so you serve the picker's page yourself, on a path you declare once: a
+`GET` handler, and a `POST` one for the dialogs that write ([creating](#creating-the-missing-row)
+and [editing](#viewing-the-linked-row) a linked row).
 
 ```rust
 engine.picker_path("/_rl/pick");               // where Table, Form and Admin point the dialog
 // …
-.route("/_rl/pick", get(pick))
+.route("/_rl/pick", get(pick).post(pick_write))
 
 async fn pick(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) -> Response {
     let state = ViewState::from_uri(&uri);
     match Picker::new(&app.engine).render_for(&headers, &state).await {
         Ok(html) => Html(bare_shell(&html)).into_response(),   // your own <html>, no navigation
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn pick_write(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri,
+                    RealIp(ip): RealIp, body: Bytes) -> Response {
+    let state = ViewState::from_uri(&uri);
+    let picker = Picker::new(&app.engine);
+    match picker.submit(&headers, ip, &body, &state).await {
+        Ok(Outcome::Done(to)) => Redirect::to(&to).into_response(),
+        Ok(Outcome::Invalid(state)) => match picker.render_for(&headers, &state).await {
+            Ok(html) => (StatusCode::UNPROCESSABLE_ENTITY, Html(bare_shell(&html))).into_response(),
+            Err(e) => e.into_response(),
+        },
         Err(e) => e.into_response(),
     }
 }
@@ -1518,27 +1533,10 @@ Where the button is depends on the field:
   field; the row itself stays).
 
 ```rust
-engine.picker_path("/_rl/pick");
 engine.picker_create(true);                // "+ New" for relation fields; off by default
-// …
-.route("/_rl/pick", get(pick).post(pick_write))
-
-async fn pick_write(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri,
-                    RealIp(ip): RealIp, body: Bytes) -> Response {
-    let state = ViewState::from_uri(&uri);
-    let picker = Picker::new(&app.engine);
-    match picker.submit(&headers, ip, &body, &state).await {
-        Ok(Outcome::Done(to)) => Redirect::to(&to).into_response(),
-        Ok(Outcome::Invalid(state)) => match picker.render_for(&headers, &state).await {
-            Ok(html) => (StatusCode::UNPROCESSABLE_ENTITY, Html(bare_shell(&html))).into_response(),
-            Err(e) => e.into_response(),
-        },
-        Err(e) => e.into_response(),
-    }
-}
 ```
 
-How it works, on the same `/_rl/pick` route as the picker:
+How it works, on the [picker's route](#picker--choosing-from-a-large-relation) and its two handlers:
 
 1. "+ New" opens `/_rl/pick?pick=workorder.airline&new=1` in a dialog: the target's create form, which
    posts back to that URL.
@@ -1602,14 +1600,11 @@ author on the page shows the new name. Close, and you are where you were: same p
 nothing reloaded.
 
 ```rust
-engine.picker_path("/_rl/pick");
-engine.picker_view(true);                              // relation labels link to their rows
-author.view_path("/author/{id}");                   // optional: a page of your own, the href without the script
-// …
-.route("/_rl/pick", get(pick).post(pick_write))          // the same two handlers as "+ New"
+engine.picker_view(true);                // relation labels link to their rows
+author.view_path("/author/{id}");        // optional: a page of your own, the href without the script
 ```
 
-How it works, on the picker route again:
+How it works, on the picker's route again:
 
 1. The link opens `/_rl/pick?pick=post.author&show=3` in a dialog: author 3, read-only, the same
    fields the target's View dialog shows. Its own relations are links too, so you can go on from
