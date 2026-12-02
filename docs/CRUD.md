@@ -1783,9 +1783,9 @@ pub struct WriteEvent<'a> {
     pub op: Operation,          // Create | Update | Delete
     pub entity: &'a str,        // slug, e.g. "post"
     pub key: Option<String>,    // pk (None for a bulk delete)
-    pub before: Option<Value>,  // prior row (single update/delete); None on create and bulk delete
-    pub before_rows: &'a [Value], // every row a DELETE removed: 1 for a single, N for a bulk, else empty
-    pub after: Option<Value>,   // new row (create/update); None on delete
+    pub before: Option<Value>,  // the row before an update; else None
+    pub before_rows: &'a [Value], // every row a delete removed: 1 for a single, N for a bulk, else empty
+    pub after: Option<Value>,   // the row after a create or an update; None on a delete
     pub actor: Option<&'a str>, // the username, from `auth`'s own events; None from crud
     pub headers: &'a HeaderMap, // resolve the actor (auth.identify) when `actor` is None
     pub client_ip: IpAddr,        // the caller, already resolved by middleware::resolve_real_ip
@@ -1800,16 +1800,13 @@ engine.on_write(my_audit_sink.clone());   // Arc<dyn WriteObserver>
 Notes: the observer runs **after commit** (a failed write fires nothing); `before` on update is a
 best-effort pre-fetch.
 
-**Deletes: read `before_rows`, not `before`.** A bulk delete is one set-based `DELETE … WHERE` — it
-names no single row, so `before` and `key` are `None` and `after` carries only the count
-(`{"deleted": N}`). `before_rows` carries the rows themselves, finished as a listing would render
-them, with **one shape for all three delete paths**: one element for a per-row delete, `N` for a bulk
-one, empty for anything that is not a delete. It is what lets an app with derived state — a search
-index, a cache, a *parent* row to re-render — act on a bulk delete, since by the time the observer
-runs the rows are gone. The engine reads them just before deleting, at the cost of a listing.
-
-If you only want the count, use `after["deleted"]` or `before_rows.len()`; nothing forces a big
-"delete all" through an audit table row by row.
+**A delete's rows are `before_rows`**, with **one shape for all three delete paths**: one element for
+a per-row delete, `N` for a bulk one (which names no single row, so its `key` is `None`), empty for
+anything that is not a delete; `before` and `after` are `None`. The rows are finished as a listing
+would render them. It is what lets an app with derived state — a search index, a cache, a *parent*
+row to re-render — act on a bulk delete, since by the time the observer runs the rows are gone. The
+engine reads them just before deleting, at the cost of a listing. The count is
+`before_rows.len()`; nothing forces a big "delete all" through an audit table row by row.
 
 The library provides only the hook. The app owns the audit table, takes the actor from `actor` or
 resolves it from `headers` (`auth.identify`), and handles retention. `auth`'s events always carry

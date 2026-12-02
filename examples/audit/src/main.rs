@@ -268,7 +268,10 @@ fn changes(ev: &WriteEvent<'_>) -> String {
         // which. `auth`'s own events are the third shape: an update whose `after` is a summary of
         // what happened ("password_changed") rather than a row, because the row is mostly secrets.
         return match (ev.op, before, after) {
-            (_, Some(v), None) => format!("removed {}", one_line(v)),
+            (Operation::Delete, _, _) => match ev.before_rows {
+                [one] => format!("removed {}", one_line(one)),
+                rows => format!("removed {} rows", rows.len()),
+            },
             (Operation::Create, None, Some(v)) => format!("created {}", one_line(v)),
             (_, None, Some(v)) => one_line(v),
             _ => String::new(),

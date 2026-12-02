@@ -250,7 +250,17 @@ auth.password_policy(auth::PasswordCheck::new(|pw, user| my_rules(pw, user)))
 
 `password_policy(PasswordPolicy::…)` and `password_policy(None)` are unchanged.
 
-## 12. New: labels from other tables, and `Crud::check`
+## 12. A delete's rows are only in `WriteEvent::before_rows`
+
+A single-row delete used to carry its row twice, in `before` and as the one element of
+`before_rows`, and a bulk delete carried its count in `after` (`{"deleted": N}`). Now a delete has
+one shape: its rows in `before_rows`, and `before` / `after` are `None`. `before` is the row before
+an update.
+
+**What can break:** an observer that read `ev.before` for a delete reads `ev.before_rows`
+(`[row]` for a single one), and one that read `after["deleted"]` reads `before_rows.len()`.
+
+## 13. New: labels from other tables, and `Crud::check`
 
 Nothing to change for this one, but it is what 0.6 offers where an app worked around labels before:
 

@@ -55,21 +55,15 @@ pub struct WriteEvent<'a> {
     pub entity: &'a str,
     /// The affected row's primary key, stringified (`None` for a bulk delete).
     pub key: Option<String>,
-    /// Prior row state where known (update/delete); `None` on create. **Never** put secrets here
+    /// The row before an **update**, where known; `None` otherwise. **Never** put secrets here
     /// (password hashes, TOTP secrets) — the emitters redact them.
-    ///
-    /// For a **bulk** delete this is `None` — one row cannot describe many. Read
-    /// [`before_rows`](WriteEvent::before_rows) instead, which carries every delete uniformly.
     pub before: Option<Value>,
     /// Every row a **delete** removed, finished as a listing would render them: one element for a
-    /// single-row delete, `N` for a bulk one, and empty for anything that is not a delete.
-    ///
-    /// A bulk delete is a set-based `DELETE … WHERE` that fires no per-row hook, so this is how an app
-    /// with derived state (a search index, a cache, a parent record) learns what went: the engine reads
-    /// the rows inside the deleting transaction. Prefer it over [`before`](WriteEvent::before) for
-    /// deletes: one shape for all three.
+    /// single-row delete, `N` for a bulk one, and empty for anything that is not a delete. A bulk
+    /// delete fires no per-row hook, so this is how an app with derived state (a search index, a
+    /// cache) learns what went; the engine reads the rows just before deleting them.
     pub before_rows: &'a [Value],
-    /// New row state where known (create/update); `None` on delete.
+    /// The row after a create or an update; `None` on a delete.
     pub after: Option<Value>,
     /// The username of the caller, when the emitter authenticated them itself: every `auth` event.
     /// `None` from `crud`, which leaves identity to the gate — resolve it from
@@ -102,8 +96,8 @@ impl<'a> WriteEvent<'a> {
     /// audit.on_write(&ev).await;
     /// ```
     ///
-    /// For a delete, hand the removed rows to [`before_rows`](WriteEvent::before_rows) as well — one
-    /// element for a single row — so a sink reads every delete the same way.
+    /// For a delete, hand the removed rows to [`before_rows`](WriteEvent::before_rows), one element
+    /// for a single row, so a sink reads every delete the same way.
     pub fn new(
         source: &'static str,
         op: Operation,
@@ -131,7 +125,7 @@ impl<'a> WriteEvent<'a> {
         self
     }
 
-    /// The row as it was (an update or a delete). No secrets: the emitter redacts.
+    /// The row before an update. No secrets: the emitter redacts.
     pub fn before(mut self, row: Value) -> Self {
         self.before = Some(row);
         self

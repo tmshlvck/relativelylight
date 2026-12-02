@@ -88,9 +88,8 @@ pub(crate) async fn apply(
             in_view(s.engine, s.slug, &s.pins, id).await?;
             let row = s.engine.delete(s.slug, id).await?;
             Applied {
-                // Also as `gone`, so an observer reads one field for every delete.
-                gone: vec![row.clone()],
-                before: Some(row),
+                gone: vec![row],
+                before: None,
                 after: None,
                 key: Some(id.clone()),
                 done: Some(Done::Deleted(1)),
@@ -109,7 +108,7 @@ pub(crate) async fn apply(
             let gone = s.engine.delete_where(s.slug, &q).await?;
             Applied {
                 before: None,
-                after: Some(serde_json::json!({ "deleted": gone.len() })),
+                after: None,
                 key: None,
                 done: Some(Done::Deleted(gone.len() as u64)),
                 gone,

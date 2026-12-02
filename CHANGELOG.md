@@ -124,6 +124,11 @@ is easy to miss in a diff.
   setters wrote the same setting, the last call winning. **Upgrade:**
   `.password_check(f)` → `.password_policy(PasswordCheck::new(f))`
   ([MIGRATION-0.6.md §11](docs/MIGRATION-0.6.md#11-one-password-setting-authpassword_policy)).
+- **A delete's rows are only in `WriteEvent::before_rows`.** A single-row delete no longer repeats
+  its row in `before`, and a bulk delete no longer puts `{"deleted": N}` in `after`; on every
+  delete `before` and `after` are `None`, from `crud` and `auth` alike. **Upgrade:** read
+  `before_rows` (and `before_rows.len()` for the count)
+  ([MIGRATION-0.6.md §12](docs/MIGRATION-0.6.md#12-a-deletes-rows-are-only-in-writeeventbefore_rows)).
 
 ### Added
 

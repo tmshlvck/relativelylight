@@ -1327,6 +1327,7 @@ struct Observed {
     op: Operation,
     key: Option<String>,
     rows: Vec<Value>,
+    before_or_after: bool,
 }
 
 /// Records every `WriteEvent` a test provokes, so the delete contract can be asserted.
@@ -1340,18 +1341,15 @@ impl crate::observe::WriteObserver for Seen {
             op: ev.op,
             key: ev.key.clone(),
             rows: ev.before_rows.to_vec(),
+            before_or_after: ev.before.is_some() || ev.after.is_some(),
         });
     }
 }
 
-/// **A delete tells the observer what it removed — all three of them, in one shape.**
-///
-/// Before `before_rows` existed, a bulk delete handed the observer `before: None` and `key: None`:
-/// "something was deleted from `post`", and nothing more. An app with derived state — a search index
-/// to evict, a cache to drop, a parent row to re-render — could not act on that, because by the time
-/// it was called the rows were gone. The only workaround was for the app to read the rows itself
-/// before handing the body over, duplicating this crate's query construction outside the transaction
-/// that does the delete.
+/// **A delete tells the observer what it removed — all three of them, in one shape**: the rows in
+/// `before_rows`, and nothing in `before` or `after`. An app with derived state (a search index, a
+/// cache, a parent row) can act on a bulk delete only this way: by the time it is called the rows
+/// are gone.
 #[tokio::test]
 async fn every_delete_hands_the_observer_the_rows_it_removed() {
     let seen = Arc::new(Seen::default());
@@ -1367,17 +1365,22 @@ async fn every_delete_hands_the_observer_the_rows_it_removed() {
 
     assert_eq!(events[0].op, Operation::Delete);
     assert_eq!(events[0].key.as_deref(), Some("7"), "a single delete still names its row");
-    assert_eq!(events[0].rows.len(), 1, "and carries it in before_rows too, so one field serves both");
+    assert_eq!(events[0].rows.len(), 1, "and carries it in before_rows, like a bulk one");
 
     assert_eq!(events[1].op, Operation::Delete);
     assert_eq!(events[1].key, None, "a bulk delete names no single row — hence before_rows");
     assert_eq!(events[1].rows.len(), 2, "one entry per row actually removed");
+    assert!(
+        events.iter().all(|ev| !ev.before_or_after),
+        "a delete has one shape: before and after stay empty"
+    );
 
     // A create is not a delete, and must not look like one.
     table.submit(&no_headers(), IP, b"_op=create&title=x", &list()).await.unwrap();
     let last = seen.0.lock().unwrap().last().unwrap().clone();
     assert_eq!(last.op, Operation::Create);
     assert!(last.rows.is_empty(), "before_rows is empty for anything that is not a delete");
+    assert!(last.before_or_after, "positive control: a create carries its row in after");
 }
 
 #[tokio::test]

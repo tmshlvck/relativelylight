@@ -1254,19 +1254,19 @@ impl Inner {
     }
 
     /// Fire the audit observer with any operation — a create, an update or a single-row delete, whose
-    /// `before` also becomes the event's one `before_rows` element.
+    /// `before` becomes the event's one `before_rows` element.
     async fn notify_event(&self, ev: Event<'_>) {
         let Some(observer) = &self.observer else { return };
-        let before_rows: Vec<serde_json::Value> = match ev.op {
-            crate::authz::Operation::Delete => ev.before.iter().cloned().collect(),
-            _ => Vec::new(),
+        let (before, before_rows): (_, Vec<serde_json::Value>) = match ev.op {
+            crate::authz::Operation::Delete => (None, ev.before.into_iter().collect()),
+            _ => (ev.before, Vec::new()),
         };
         let ev = crate::observe::WriteEvent {
             source: ev.source,
             op: ev.op,
             entity: ev.entity,
             key: ev.key,
-            before: ev.before,
+            before,
             after: ev.after,
             before_rows: &before_rows,
             actor: Some(ev.actor),

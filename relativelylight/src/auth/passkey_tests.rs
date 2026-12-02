@@ -1178,7 +1178,10 @@ struct Seen(std::sync::Mutex<Vec<String>>);
 #[async_trait::async_trait]
 impl crate::observe::WriteObserver for Seen {
     async fn on_write(&self, ev: &crate::observe::WriteEvent<'_>) {
-        let line = format!("{:?} {} {:?} {:?}", ev.op, ev.entity, ev.before, ev.after);
+        let line = format!(
+            "{:?} {} {:?} {:?} {:?}",
+            ev.op, ev.entity, ev.before, ev.before_rows, ev.after
+        );
         self.0.lock().unwrap().push(line);
     }
 }

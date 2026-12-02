@@ -453,7 +453,7 @@ engine:
 
 Each event carries the headers, the resolved `client_ip`, **`actor`** (the username who acted — read
 it rather than calling `identify`, since a password change has already rotated the caller's session),
-and an `after` (and, for a delete, a `before`) describing what changed with no secret in it
+and an `after` (for a delete, `before_rows`) describing what changed with no secret in it
 (`{"password_changed": true}`). A sign-in fires once, when it completes: the password step of a 2FA
 account is not one yet, and a refused attempt fires nothing (the lockout counters and the error
 observer hold those). Share one `Arc` with `Engine::on_write` so a single sink covers both:
