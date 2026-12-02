@@ -119,6 +119,11 @@ is easy to miss in a diff.
   **Upgrade:** `on_write = Some(str_transform(n))` → `on_write_str(n)`,
   `validate_row = Some(Box::new(c))` → `validate_row(c)`
   ([MIGRATION-0.6.md §6](docs/MIGRATION-0.6.md#6-metafield-and-metarelation-one-way-in-for-each-setting)).
+- **`Auth::password_check` is folded into `Auth::password_policy`**, which takes the new
+  `auth::PasswordCheck`: a `PasswordPolicy`, `None` (off) or `PasswordCheck::new(f)`. The two
+  setters wrote the same setting, the last call winning. **Upgrade:**
+  `.password_check(f)` → `.password_policy(PasswordCheck::new(f))`
+  ([MIGRATION-0.6.md §11](docs/MIGRATION-0.6.md#11-one-password-setting-authpassword_policy)).
 
 ### Added
 

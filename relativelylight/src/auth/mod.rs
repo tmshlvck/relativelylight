@@ -677,10 +677,46 @@ type ProfileExtra = Arc<
         + Sync,
 >;
 
-/// Checks a **new** password: `(password, username)` → `Ok(())` or a message to show the user. The
-/// username is passed so a policy can refuse a password containing it — that check is cross-field, so a
-/// single-field validator can't do it. See [`Auth::password_policy`] / [`Auth::password_check`].
-type PasswordCheck = Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
+/// What a **new** password must pass, set with [`Auth::password_policy`]: a
+/// [`PasswordPolicy`](crate::validate::PasswordPolicy), `None` (no check), or a predicate of your own
+/// with [`PasswordCheck::new`].
+#[derive(Clone)]
+pub struct PasswordCheck(Option<Arc<PasswordRule>>);
+
+type PasswordRule = dyn Fn(&str, &str) -> Result<(), String> + Send + Sync;
+
+impl PasswordCheck {
+    /// Your own rule, `(password, username) → Ok(())` or the message shown to the user: one the
+    /// policy can't express (a breached-password service, a per-group rule). The username is there
+    /// so a rule can refuse a password containing it.
+    pub fn new<F>(check: F) -> Self
+    where
+        F: Fn(&str, &str) -> Result<(), String> + Send + Sync + 'static,
+    {
+        Self(Some(Arc::new(check)))
+    }
+
+    /// The message refusing `password` for `username`, if it is refused.
+    pub(crate) fn error(&self, password: &str, username: &str) -> Option<String> {
+        self.0.as_ref().and_then(|c| c(password, username).err())
+    }
+
+    pub(crate) fn is_on(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+impl From<crate::validate::PasswordPolicy> for PasswordCheck {
+    fn from(policy: crate::validate::PasswordPolicy) -> Self {
+        Self::new(move |password, username| policy.check(password, &[username]))
+    }
+}
+
+impl From<Option<crate::validate::PasswordPolicy>> for PasswordCheck {
+    fn from(policy: Option<crate::validate::PasswordPolicy>) -> Self {
+        policy.map_or(Self(None), Self::from)
+    }
+}
 
 struct Inner {
     db: DatabaseConnection,
@@ -714,8 +750,8 @@ struct Inner {
     /// The failure counters: DB-backed, shared with the app for credentials this module never sees.
     usernames: lockout::UsernameLockout,
     ips: lockout::IpLockout,
-    /// Strength check for a new password; `None` disables it (see [`Auth::password_policy`]).
-    password_check: Option<PasswordCheck>,
+    /// Strength check for a new password (see [`Auth::password_policy`]).
+    password_check: PasswordCheck,
     /// Self-service API keys on `/profile`, when switched on (see [`Auth::api_keys`]).
     api_keys: Option<api_key::ApiKeys>,
     /// Passkeys, when switched on (see `Auth::passkeys`).
@@ -811,7 +847,7 @@ impl Inner {
     /// Whether a new password is strong enough, per the configured policy (`None` when checking is
     /// switched off). The username is passed as context so a password containing it is refused.
     fn password_error(&self, password: &str, username: &str) -> Option<String> {
-        self.password_check.as_ref().and_then(|c| c(password, username).err())
+        self.password_check.error(password, username)
     }
 
     /// Re-authenticate the holder of `user` with any factor the account has: its password, a fresh TOTP
@@ -1376,7 +1412,7 @@ impl Auth {
                 csrf_reject: None,
                 usernames,
                 ips,
-                password_check: Some(policy_check(crate::validate::PasswordPolicy::recommended())),
+                password_check: crate::validate::PasswordPolicy::recommended().into(),
                 api_keys: None,
                 #[cfg(feature = "passkeys")]
                 passkeys: None,
@@ -1567,25 +1603,15 @@ impl Auth {
     /// auth.password_policy(PasswordPolicy::from_level(cfg.level))  // …driven by your config
     /// auth.password_policy(PasswordPolicy::recommended().block(["acmecorp"]))  // …with your words
     /// auth.password_policy(None)                                   // off entirely
-    /// auth.password_check(|pw, user| my_own_rules(pw, user))       // your own predicate
+    /// auth.password_policy(PasswordCheck::new(|pw, user| my_own_rules(pw, user)))  // your own
     /// ```
     ///
     /// It governs **typed input only**: `create_user` / `set_password` / `make_admin` /
-    /// `reset_admin_access` are unaffected. Wire the same policy into an admin form separately
-    /// (`validate::password`, as `examples/adminpanel` does), or that form is the way around it.
-    pub fn password_policy(self, policy: impl Into<Option<crate::validate::PasswordPolicy>>) -> Self {
-        self.with(|i| i.password_check = policy.into().map(policy_check))
-    }
-
-    /// Replace the password check with your own predicate: `(password, username) → Result<(), String>`,
-    /// where the `Err` is shown to the user. Overrides [`password_policy`](Auth::password_policy)
-    /// entirely — use it for a rule the policy can't express (a corpus lookup, an HTTP call to a
-    /// breached-password service, a per-group rule).
-    pub fn password_check<F>(self, check: F) -> Self
-    where
-        F: Fn(&str, &str) -> Result<(), String> + Send + Sync + 'static,
-    {
-        self.with(|i| i.password_check = Some(Arc::new(check)))
+    /// `reset_admin_access` are unaffected. The accounts panel's password field carries it through
+    /// [`user::meta_model(&auth)`](crate::auth::user::meta_model); an app's own password form must
+    /// call the same, or that form is the way around it.
+    pub fn password_policy(self, check: impl Into<PasswordCheck>) -> Self {
+        self.with(|i| i.password_check = check.into())
     }
 
     /// Session cookie name (default `"rl_session"`). Set from a constant or config on startup.
@@ -2995,10 +3021,6 @@ async fn target_user(inner: &Inner, id: &str) -> Option<user::Model> {
 
 /// Adapt a [`PasswordPolicy`](crate::validate::PasswordPolicy) into the stored check, passing the
 /// account's username as context so a password containing it is refused.
-fn policy_check(policy: crate::validate::PasswordPolicy) -> PasswordCheck {
-    Arc::new(move |password: &str, username: &str| policy.check(password, &[username]))
-}
-
 fn password_pair_error(new: &str, confirm: &str) -> Option<&'static str> {
     if new.is_empty() {
         Some("New password cannot be empty.")

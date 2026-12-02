@@ -626,15 +626,15 @@ is described once, in [DATAINPUT.md → Passwords](DATAINPUT.md#passwords). What
 **username** as context, so a password containing it is refused. That check is cross-field, which is
 why a single-field `crud` validator can't do it.
 
-**Opt out, two ways** — a library shouldn't dictate this:
+**Change it or opt out** with `Auth::password_policy` — a library shouldn't dictate this:
 
 ```rust
-use relativelylight::validate::PasswordPolicy;
+use relativelylight::{auth::PasswordCheck, validate::PasswordPolicy};
 auth.password_policy(PasswordPolicy::nist_minimum())        // another preset
 auth.password_policy(PasswordPolicy::from_level(cfg.level)) // …from your config
 auth.password_policy(PasswordPolicy::recommended().block(["acmecorp"]))
 auth.password_policy(None)                                  // off
-auth.password_check(|pw, username| my_rules(pw, username))  // your own predicate, replaces the policy
+auth.password_policy(PasswordCheck::new(|pw, username| my_rules(pw, username)))  // your own
 ```
 
 **It governs typed input, not code.** `create_user` / `set_password` / `make_admin` /

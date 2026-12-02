@@ -235,7 +235,22 @@ becomes `ips.locked(ip)`. `UsernameLockout::limits` and `IpLockout::limits` are 
   UPDATE auth_user SET totp_pending = NULL WHERE totp_pending = '';
   ```
 
-## 11. New: labels from other tables, and `Crud::check`
+## 11. One password setting: `Auth::password_policy`
+
+`Auth::password_check(f)` is folded into `Auth::password_policy`, which takes a
+`PasswordCheck`: a `PasswordPolicy`, `None`, or your own predicate. The two used to write the same
+setting, the last call winning.
+
+```rust
+// 0.5
+auth.password_check(|pw, user| my_rules(pw, user))
+// 0.6
+auth.password_policy(auth::PasswordCheck::new(|pw, user| my_rules(pw, user)))
+```
+
+`password_policy(PasswordPolicy::…)` and `password_policy(None)` are unchanged.
+
+## 12. New: labels from other tables, and `Crud::check`
 
 Nothing to change for this one, but it is what 0.6 offers where an app worked around labels before:
 

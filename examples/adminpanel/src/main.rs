@@ -207,7 +207,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // entirely, 1 = NIST's floor (≥ 8 characters), 2 = the library default (≥ 12), 3 = adds the
     // character-class rules an audit sometimes demands (see the docs on why that's offered rather than
     // recommended). An app wanting a rule the policy can't express — a breached-password corpus, a
-    // per-group rule — passes its own closure to `Auth::password_check` instead.
+    // per-group rule — passes `auth::PasswordCheck::new(closure)` to `Auth::password_policy` instead.
     let password_level: u8 =
         std::env::var("PASSWORD_LEVEL").ok().and_then(|s| s.parse().ok()).unwrap_or(2);
     let password_policy = (password_level > 0).then(|| {

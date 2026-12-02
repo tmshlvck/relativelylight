@@ -187,7 +187,7 @@ impl ActiveModelBehavior for ActiveModel {
 /// same rules (docs/AUTH.md §5j):
 ///
 /// - **`password_hash`** is the write-only, argon2-hashed "Password" field, screened by `auth`'s own
-///   password policy (`Auth::password_policy` / `password_check`), and **create-only**: it sets an
+///   password policy (`Auth::password_policy`), and **create-only**: it sets an
 ///   account's first password (blank = none, for an SSO-only account). Every later change is the
 ///   manager's reset at `/profile/{id}`, which also signs the account out everywhere.
 /// - The TOTP columns and `passkey_handle` are hidden: credentials, the replay guard, and the handle
@@ -231,10 +231,13 @@ pub fn meta_model(auth: &super::Auth) -> crate::crud::MetaModel<Entity> {
          Blank = no password (sign-in through SSO or a passkey only)."
             .into(),
     );
-    if let Some(check) = check {
+    if check.is_on() {
         // The plaintext, before `password()`'s hook hashes it: the same policy `/profile` applies.
         // The username isn't in a field validator's reach, so that one rule is `/profile`'s alone.
-        f.validate_str(move |pw| if pw.is_empty() { Ok(()) } else { check(pw, "") });
+        f.validate_str(move |pw| match check.error(pw, "") {
+            Some(why) if !pw.is_empty() => Err(why),
+            _ => Ok(()),
+        });
     }
 
     for c in [C::TotpSecret, C::TotpPending, C::TotpLastStep, C::PasskeyHandle] {

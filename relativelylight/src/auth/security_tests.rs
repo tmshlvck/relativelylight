@@ -2000,7 +2000,7 @@ async fn the_password_policy_can_be_loosened_replaced_or_switched_off() {
 
     // 3. An app's own predicate, replacing the policy outright — and it sees the username.
     let fx = Fx::with(|a| {
-        a.password_check(|pw, username| {
+        a.password_policy(PasswordCheck::new(|pw, username| {
             if pw.contains(username) {
                 Err("must not contain your name".into())
             } else if pw.len() < 4 {
@@ -2008,7 +2008,7 @@ async fn the_password_policy_can_be_loosened_replaced_or_switched_off() {
             } else {
                 Ok(())
             }
-        })
+        }))
     })
     .await;
     fx.user("alice").await;
