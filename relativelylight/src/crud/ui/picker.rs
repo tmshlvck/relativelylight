@@ -65,7 +65,7 @@ pub struct Picker<'a> {
 
 /// The relation a `?pick=` names, its target, and what it allows here: viewing (and editing) its
 /// rows, creating one. The two switches are resolved once: the relation's own choice
-/// (`MetaRelation::links` / `create`), else the app's.
+/// (`MetaRelation::picker_view` / `picker_create`), else the app's.
 struct Picked {
     slug: String,
     relation: String,
@@ -182,7 +182,7 @@ impl<'a> Picker<'a> {
         if !on {
             return Err(Error::BadRequest(format!(
                 "crud::Picker: {}.{} offers no such page (Engine::picker_create / picker_view, \
-                 MetaModel::picker_create, MetaRelation::create / links)",
+                 MetaModel::picker_create, MetaRelation::picker_create / picker_view)",
                 p.slug, p.relation
             )));
         }
@@ -220,12 +220,12 @@ impl<'a> Picker<'a> {
         };
         let cols = self.engine.columns(slug)?;
         let found = find(&cols, relation);
-        let Some(Column::Relation { target, cardinality, links, create, .. }) = found else {
+        let Some(Column::Relation { target, cardinality, picker_view, picker_create, .. }) = found else {
             return Err(Error::BadRequest(format!("crud::Picker: {slug} has no relation '{relation}'")));
         };
         Ok(Picked {
-            view: self.engine.picker_view_path(*links).is_some(),
-            create: self.engine.picker_create_path(target, *create).is_some(),
+            view: self.engine.picker_view_path(*picker_view).is_some(),
+            create: self.engine.picker_create_path(target, *picker_create).is_some(),
             slug: slug.clone(),
             relation: relation.clone(),
             target: target.clone(),

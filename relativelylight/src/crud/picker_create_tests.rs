@@ -129,7 +129,7 @@ struct Setup {
     airline_target_create: Option<bool>,
     view_path: Option<&'static str>,
     airline_fields: Option<Vec<&'static str>>,
-    /// `workorder.airline`'s own choices (`MetaRelation::links` / `create`).
+    /// `workorder.airline`'s own choices (`MetaRelation::picker_view` / `picker_create`).
     airline_links: Option<bool>,
     airline_create: Option<bool>,
     airline_gate: Gate,
@@ -197,10 +197,10 @@ async fn fixture(setup: Setup) -> (Engine, DatabaseConnection) {
     crud.register(airline, setup.airline_gate);
     let mut workorder = MetaModel::new(workorder::Entity);
     if let Some(on) = setup.airline_links {
-        workorder.relation("airline").links(on);
+        workorder.relation("airline").picker_view(on);
     }
     if let Some(on) = setup.airline_create {
-        workorder.relation("airline").create(on);
+        workorder.relation("airline").picker_create(on);
     }
     if let Some(n) = setup.airline_threshold {
         workorder.relation("airline").picker_threshold(n);

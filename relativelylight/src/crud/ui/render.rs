@@ -36,7 +36,7 @@ pub(crate) struct LinkV {
 }
 
 /// Which of one entity's relations link to their rows, for one caller: those whose target they may
-/// read, when the relation says so (`MetaRelation::links`) or else `Engine::picker_view` does.
+/// read, when the relation says so (`MetaRelation::picker_view`) or else `Engine::picker_view` does.
 /// Resolved once per render, so a page of rows asks each target's gate once, not once per row.
 #[derive(Default)]
 pub(crate) struct Links(Vec<Linked>);
@@ -58,9 +58,9 @@ impl Links {
     ) -> Links {
         let mut out = Vec::new();
         for col in cols {
-            let Column::Relation { name, target, links, .. } = col else { continue };
+            let Column::Relation { name, target, picker_view, .. } = col else { continue };
             // The relation's own choice, else the app's.
-            let Some(path) = engine.picker_view_path(*links) else { continue };
+            let Some(path) = engine.picker_view_path(*picker_view) else { continue };
             if engine.permits_for(target, crate::authz::Operation::Read, caller).await {
                 out.push(Linked {
                     relation: name.clone(),

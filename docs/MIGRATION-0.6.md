@@ -155,13 +155,17 @@ else is set through its method, and what introspection read from the entity is r
 | `f.format_cell = Some(…)` / `f.format_view = …` | `f.format_cell(c)` / `f.format_view(c)` |
 | `f.option_labels = vec![…]` | `f.option_labels([…])` |
 | `f.display = Some(FieldDisplay::Textarea { rows: 8 })` | `f.textarea(8)` (and `datetime()`, `radio()`, `range(…)`, `email()`, `url()`) |
-| `r.links = Some(true)` / `r.create = …` / `r.picker_threshold = …` | `r.links(true)` / `r.create(…)` / `r.picker_threshold(…)` |
+| `r.links = Some(true)` / `r.create = …` / `r.picker_threshold = …` | `r.picker_view(true)` / `r.picker_create(…)` / `r.picker_threshold(…)` (renamed, see below) |
 | reading `f.name`, `f.logical_type`, `f.is_pk`, `f.nullable` | `f.name()`, `f.logical_type()`, `f.is_pk()`, `f.nullable()` |
 | reading `r.name`, `r.target`, `r.cardinality` | `r.name()`, `r.target()`, `r.cardinality()` |
 
 `MetaField::is_fk` is gone (it was never read; an FK column is `hidden` by default), and so are
 `MetaRelation::owns_fk` / `fk_column` from the public surface. Writing any of these facts used to
 compile and then break the engine silently.
+
+A relation's picker switches take the names they have on the `Engine` and the `MetaModel`:
+`MetaRelation::links(b)` is `picker_view(b)` and `MetaRelation::create(b)` is `picker_create(b)`,
+and so are the fields of `Column::Relation`.
 
 ## 7. New: labels from other tables, and `Crud::check`
 

@@ -127,14 +127,14 @@ impl<'a> RelationField<'a> {
         match find(&cols, &self.relation) {
             Some(
                 col @ Column::Relation {
-                    target, cardinality, description, create, picker_threshold, ..
+                    target, cardinality, description, picker_create, picker_threshold, ..
                 },
             ) => Ok((
                 target.clone(),
                 *cardinality,
                 render::label_of(col),
                 description.clone().unwrap_or_default(),
-                *create,
+                *picker_create,
                 *picker_threshold,
             )),
             _ => Err(Error::BadRequest(format!(

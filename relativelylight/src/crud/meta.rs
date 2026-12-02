@@ -431,9 +431,9 @@ pub struct MetaRelation {
     pub label: Option<String>,
     pub description: Option<String>,
     /// `None`: as `Engine::picker_view` says.
-    pub(crate) links: Option<bool>,
+    pub(crate) picker_view: Option<bool>,
     /// `None`: as the target's `MetaModel::picker_create`, else `Engine::picker_create`, says.
-    pub(crate) create: Option<bool>,
+    pub(crate) picker_create: Option<bool>,
     /// `None`: as `Engine::picker_threshold`.
     pub(crate) picker_threshold: Option<u64>,
     pub(super) from_col: String,
@@ -471,8 +471,8 @@ impl MetaRelation {
             searchable: true,
             label: None,
             description: None,
-            links: None,
-            create: None,
+            picker_view: None,
+            picker_create: None,
             picker_threshold: None,
             from_col: String::new(),
             to_col: String::new(),
@@ -487,10 +487,10 @@ impl MetaRelation {
     /// needs `Engine::picker_path`.
     ///
     /// ```ignore
-    /// post.relation("author").links(true);   // only a post's author links, nothing else does
+    /// post.relation("author").picker_view(true);   // only a post's author links, nothing else does
     /// ```
-    pub fn links(&mut self, on: bool) -> &mut Self {
-        self.links = Some(on);
+    pub fn picker_view(&mut self, on: bool) -> &mut Self {
+        self.picker_view = Some(on);
         self
     }
 
@@ -501,11 +501,11 @@ impl MetaRelation {
     /// `Engine::picker_path` and a `POST` on its route.
     ///
     /// ```ignore
-    /// workorder.relation("airline").create(true);
-    /// workorder.relation("invoice_contact").create(false);
+    /// workorder.relation("airline").picker_create(true);
+    /// workorder.relation("invoice_contact").picker_create(false);
     /// ```
-    pub fn create(&mut self, on: bool) -> &mut Self {
-        self.create = Some(on);
+    pub fn picker_create(&mut self, on: bool) -> &mut Self {
+        self.picker_create = Some(on);
         self
     }
 

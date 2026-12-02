@@ -138,7 +138,7 @@ shows the entity reads it ([why](DESIGN.md#crud)):
 | | What | Where it shows |
 |---|---|---|
 | `view_path("/post/{id}")` | the row's **page of the app's own**; `{id}` is the row's id, percent-encoded | each table's **View** links there, and the built-in dialog is not offered ([your own view page](#your-own-view-page)); a [relation's link](#viewing-the-linked-row) to the row uses it as its `href` without the script |
-| `picker_create(bool)` | whether [**"+ New"**](#creating-the-missing-row) may create one of these rows, over `Engine::picker_create` | every relation field pointing here; a relation's own [`create`](#per-relation-one-switch-each) still wins |
+| `picker_create(bool)` | whether [**"+ New"**](#creating-the-missing-row) may create one of these rows, over `Engine::picker_create` | every relation field pointing here; a relation's own [`picker_create`](#per-relation-one-switch-each) still wins |
 | `picker_create_fields([…])` | the fields "+ New"'s create form shows, in order (default: every writable one) | every relation pointing here; an unknown name panics, like `field` |
 | `row_class(closure)` | a **CSS class per row**, from the row | the `<tr>` of every table of the entity (its `Table`s, `Admin`), not a picker's list |
 
@@ -402,7 +402,7 @@ pub struct MetaRelation {
 
 Read-only: `name()`, `target()` (the target's table) and `cardinality()` (`ToOne | ToMany`). The
 relation's own answer to the app-wide picker settings is a method each,
-`model.relation("author").links(true)` / `.create(false)` / `.picker_threshold(200)`: see
+`model.relation("author").picker_view(true)` / `.picker_create(false)` / `.picker_threshold(200)`: see
 [Per relation](#per-relation-one-switch-each).
 
 ## Reading and writing
@@ -1657,23 +1657,23 @@ but gets no Edit, and the admin can edit it in place.
 ### Per relation: one switch each
 
 `picker_view`, `picker_create` and `picker_threshold` are the app's defaults. Each relation can
-answer for itself on its model, and its answer wins either way:
+answer for itself on its model, by the same name, and its answer wins either way:
 
 ```rust
 // Only this relation links and offers "+ New"; the app-wide switches stay off.
-workorder.relation("airline").links(true).create(true);
+workorder.relation("airline").picker_view(true).picker_create(true);
 
 // Everything links and offers "+ New", except this one field: the invoicing contact must be
 // an existing one.
 engine.picker_view(true);
 engine.picker_create(true);
-workorder.relation("invoice_contact").create(false);
+workorder.relation("invoice_contact").picker_create(false);
 
 // Registrations are quick to scan: a menu of up to 200 rather than the picker past 50.
 workorder.relation("aircraft").picker_threshold(200);
 ```
 
-A relation's own `create(true)` also wins over the target model's `picker_create(false)`, which is
+A relation's own `picker_create(true)` also wins over the target model's `picker_create(false)`, which is
 a default for every relation pointing at that entity: relation, then target, then app. What no switch overrides is the target's gate: a link still
 needs Read, Edit still needs Update, "+ New" still needs Create and List, per caller. Either
 feature needs `picker_path`, and "+ New" or Edit a `POST` on its route. With a feature off for a

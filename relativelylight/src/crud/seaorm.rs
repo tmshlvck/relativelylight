@@ -724,7 +724,7 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
     /// Whether "+ New" on a relation field pointing at this entity may create one of its rows —
     /// whatever `Engine::picker_create` says for the rest. `false` for a table your own pages show
     /// read-only, or rows that need more than a form to make; `true` to offer it for this target
-    /// alone. A relation's own [`MetaRelation::create`] still wins, and the gate still decides per
+    /// alone. A relation's own [`MetaRelation::picker_create`] still wins, and the gate still decides per
     /// caller. Its button isn't drawn when off, and the picker's create URLs for it answer `400`.
     ///
     /// ```ignore
@@ -1004,8 +1004,8 @@ fn relation_column(r: &MetaRelation) -> Column {
         // Filled in by `SeaAccessor::columns`, which can ask the registry whether the *target* has a
         // label column. A bare `MetaModel` can't know: the target is another model entirely.
         sortable: false,
-        links: r.links,
-        create: r.create,
+        picker_view: r.picker_view,
+        picker_create: r.picker_create,
         picker_threshold: r.picker_threshold,
     }
 }

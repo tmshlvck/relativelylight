@@ -364,13 +364,13 @@ pub enum Column {
         /// many labels per row, so there is no ordering to give.
         sortable: bool,
         /// This relation's own choice about linking its labels to their rows
-        /// ([`MetaRelation::links`](crate::crud::MetaRelation::links)); `None` follows
+        /// ([`MetaRelation::picker_view`](crate::crud::MetaRelation::picker_view)); `None` follows
         /// `Engine::picker_view`.
-        links: Option<bool>,
+        picker_view: Option<bool>,
         /// This relation's own choice about "+ New"
-        /// ([`MetaRelation::create`](crate::crud::MetaRelation::create)); `None` follows
+        /// ([`MetaRelation::picker_create`](crate::crud::MetaRelation::picker_create)); `None` follows
         /// the target's [`EntityMeta::picker_create`], then `Engine::picker_create`.
-        create: Option<bool>,
+        picker_create: Option<bool>,
         /// How many target rows this relation's form input lists before it opens the picker
         /// ([`MetaRelation::picker_threshold`](crate::crud::MetaRelation::picker_threshold));
         /// `None` follows `Engine::picker_threshold`.
@@ -803,7 +803,7 @@ impl Engine {
     /// Offer **"+ New"** on relation fields: create the missing target row in a dialog over the
     /// form, and come back with it chosen. Off by default; a target's own
     /// [`MetaModel::picker_create`](crate::crud::MetaModel::picker_create) and a relation's
-    /// [`MetaRelation::create`](crate::crud::MetaRelation::create) override it. Needs
+    /// [`MetaRelation::picker_create`](crate::crud::MetaRelation::picker_create) override it. Needs
     /// [`picker_path`](Engine::picker_path), and the picker route must answer `POST` too
     /// ([`Picker::submit`](crate::crud::Picker::submit)) — see `docs/CRUD.md` → "Creating the missing
     /// row".

@@ -128,8 +128,8 @@ pub(crate) async fn fields(
             }
             None => {
                 let create = match col {
-                    Column::Relation { target, create, .. } => {
-                        create_src(engine, rel, &name, target, *create).await
+                    Column::Relation { target, picker_create, .. } => {
+                        create_src(engine, rel, &name, target, *picker_create).await
                     }
                     Column::Field { .. } => String::new(),
                 };
@@ -391,7 +391,7 @@ pub(crate) async fn relation(
 }
 
 /// Where a relation field's "+" opens, or empty for none. Offered only when the relation turned it
-/// on (`MetaRelation::create`, `explicit`) or else the app did (`Engine::picker_create`), and the
+/// on (`MetaRelation::picker_create`, `explicit`) or else the app did (`Engine::picker_create`), and the
 /// caller may both **create** the target and **list** it — the page that reports the new row
 /// shows its label, which is a read. Each nested form asks again for
 /// its own relations, so how deep the dialogs go is the gates' answer (and the script's cap).

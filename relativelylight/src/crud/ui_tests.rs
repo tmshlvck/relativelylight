@@ -318,8 +318,8 @@ fn post_columns() -> Vec<Column> {
             label: Some("Author".into()),
             description: None,
             sortable: true,
-            links: None,
-            create: None,
+            picker_view: None,
+            picker_create: None,
             picker_threshold: None,
         },
         Column::Relation {
@@ -331,8 +331,8 @@ fn post_columns() -> Vec<Column> {
             label: Some("Tags".into()),
             description: None,
             sortable: false,
-            links: None,
-            create: None,
+            picker_view: None,
+            picker_create: None,
             picker_threshold: None,
         },
     ]
@@ -429,8 +429,8 @@ fn engine_full(post_cols: Vec<Column>, gate: Arc<dyn Authz>, meta: EntityMeta) -
                         label: Some("Author".into()),
                         description: None,
                         sortable: true,
-                        links: None,
-                        create: None,
+                        picker_view: None,
+                        picker_create: None,
                         picker_threshold: None,
                     },
                 ],
@@ -2306,8 +2306,8 @@ async fn a_picker_leaves_out_the_targets_to_many_columns() {
         label: None,
         description: None,
         sortable: false,
-        links: None,
-        create: None,
+        picker_view: None,
+        picker_create: None,
         picker_threshold: None,
     };
     e.add(Arc::new(Mock::new("comment", vec![field("id", false, true, None), to_post])), Arc::new(Open));
@@ -2339,8 +2339,8 @@ async fn a_pickers_list_applies_no_cell_formatter() {
         label: None,
         description: None,
         sortable: false,
-        links: None,
-        create: None,
+        picker_view: None,
+        picker_create: None,
         picker_threshold: None,
     };
     e.add(Arc::new(Mock::new("comment", vec![field("id", false, true, None), to_post])), Arc::new(Open));

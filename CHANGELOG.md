@@ -80,6 +80,10 @@ is easy to miss in a diff.
   `u64`, as `BatchApplied` counts them, and `ImportReport` / `ImportError` are `#[non_exhaustive]`.
   The import's write event (`WriteEvent::after`) carries the report without `failed` too.
   **Upgrade:** `report.failed` → `report.errors.len()`.
+- **A relation's picker switches are named as the app's are:** `MetaRelation::links` →
+  `picker_view`, `MetaRelation::create` → `picker_create`, and the same fields of `Column::Relation`.
+  One name finds each setting at every level (`Engine`, `MetaModel`, `MetaRelation`). **Upgrade:**
+  rename the calls ([MIGRATION-0.6.md §6](docs/MIGRATION-0.6.md#6-metafield-and-metarelation-one-way-in-for-each-setting)).
 
 ### Added
 
