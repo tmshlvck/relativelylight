@@ -24,7 +24,7 @@ use sea_orm::{ColumnTrait, DatabaseConnection, DbErr, EntityTrait, PaginatorTrai
 
 /// How many codes a set contains. Ten is the near-universal choice: enough that losing a couple to
 /// paper accidents doesn't matter, few enough to print on one line each.
-pub const SET_SIZE: usize = 10;
+pub(crate) const SET_SIZE: usize = 10;
 
 /// Characters in a code. Crockford-style: no `I`, `L`, `O` or `U`, so nothing is misread as `1`/`0` and
 /// no code can spell an unfortunate word. 30 symbols → log2(30) ≈ 4.9 bits each.
@@ -80,13 +80,13 @@ fn hash(user_id: i32, code: &str) -> String {
 /// Fold a submitted code to its canonical form: lowercase, and with the grouping hyphens, spaces and
 /// any other punctuation a user may have copied along stripped out. Nothing else is removed, so a
 /// genuinely wrong code stays wrong.
-pub fn normalize(code: &str) -> String {
+pub(crate) fn normalize(code: &str) -> String {
     code.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
 }
 
 /// Format a code the way it is shown to the user: `abcde-fghij`, which is easier to read off paper and
 /// which [`normalize`] undoes on the way back in.
-pub fn display(code: &str) -> String {
+pub(crate) fn display(code: &str) -> String {
     let code = normalize(code);
     if code.len() == CODE_LEN {
         format!("{}-{}", &code[..CODE_LEN / 2], &code[CODE_LEN / 2..])
@@ -129,7 +129,7 @@ pub async fn issue(db: &DatabaseConnection, user_id: i32) -> Result<Vec<String>,
 ///
 /// One indexed lookup, because the hash is deterministic — no loop over the user's set, and so nothing
 /// whose duration depends on how far through the set the match was.
-pub async fn consume(db: &DatabaseConnection, user_id: i32, code: &str) -> bool {
+pub(crate) async fn consume(db: &DatabaseConnection, user_id: i32, code: &str) -> bool {
     if normalize(code).is_empty() {
         return false;
     }
@@ -155,7 +155,7 @@ pub async fn consume(db: &DatabaseConnection, user_id: i32, code: &str) -> bool 
 
 /// How many of `user_id`'s codes are still unused — what the profile page reports, and the number that
 /// tells a user it is time to generate a new set.
-pub async fn remaining(db: &DatabaseConnection, user_id: i32) -> u64 {
+pub(crate) async fn remaining(db: &DatabaseConnection, user_id: i32) -> u64 {
     entity::Entity::find()
         .filter(entity::Column::UserId.eq(user_id))
         .filter(entity::Column::UsedAt.is_null())
@@ -167,7 +167,7 @@ pub async fn remaining(db: &DatabaseConnection, user_id: i32) -> u64 {
 /// Delete every code (used or not) belonging to `user_id`. Called when a set is regenerated and when
 /// 2FA is switched off — codes are meaningless without a second factor to recover from, and leaving
 /// them would let a later re-enrolment inherit a stale set the user has long since thrown away.
-pub async fn clear(db: &DatabaseConnection, user_id: i32) -> Result<(), DbErr> {
+pub(crate) async fn clear(db: &DatabaseConnection, user_id: i32) -> Result<(), DbErr> {
     entity::Entity::delete_many()
         .filter(entity::Column::UserId.eq(user_id))
         .exec(db)

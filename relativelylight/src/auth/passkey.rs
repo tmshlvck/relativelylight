@@ -163,7 +163,7 @@ pub mod challenge {
 
 /// How many passkeys `user_id` has. `0` on a database error: callers use it to *offer* a factor, and
 /// re-authentication treats an account with passkeys it can't count as one it can't confirm.
-pub async fn count(db: &DatabaseConnection, user_id: i32) -> u64 {
+pub(crate) async fn count(db: &DatabaseConnection, user_id: i32) -> u64 {
     use sea_orm::PaginatorTrait;
     entity::Entity::find()
         .filter(entity::Column::UserId.eq(user_id))
@@ -173,7 +173,8 @@ pub async fn count(db: &DatabaseConnection, user_id: i32) -> u64 {
 }
 
 /// `user_id`'s passkeys, oldest first.
-pub async fn list(db: &DatabaseConnection, user_id: i32) -> Result<Vec<entity::Model>, DbErr> {
+#[cfg(feature = "passkeys")]
+pub(crate) async fn list(db: &DatabaseConnection, user_id: i32) -> Result<Vec<entity::Model>, DbErr> {
     use sea_orm::QueryOrder;
     entity::Entity::find()
         .filter(entity::Column::UserId.eq(user_id))
@@ -183,7 +184,7 @@ pub async fn list(db: &DatabaseConnection, user_id: i32) -> Result<Vec<entity::M
 }
 
 /// Delete every passkey `user_id` has; returns how many went. What a manager's "remove passkeys" does.
-pub async fn remove_all(db: &DatabaseConnection, user_id: i32) -> Result<u64, DbErr> {
+pub(crate) async fn remove_all(db: &DatabaseConnection, user_id: i32) -> Result<u64, DbErr> {
     Ok(entity::Entity::delete_many()
         .filter(entity::Column::UserId.eq(user_id))
         .exec(db)

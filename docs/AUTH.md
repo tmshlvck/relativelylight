@@ -725,8 +725,10 @@ the refusal before anything is written.
 The answer to "my phone is gone"; otherwise only a manager disabling their 2FA (§5a) lets such a user
 back in ([why](AUTH-SECURITY.md#recovery-codes)).
 
-**Ten single-use codes**, issued automatically **with** the enrolment and shown once. `auth::recovery`
-owns them: `issue`, `consume`, `remaining`, `clear`, plus the `entity` (table `auth_totp_recovery`).
+**Ten single-use codes**, issued automatically **with** the enrolment and shown once, in the table
+`auth_totp_recovery` (`auth::recovery::entity`). `auth::recovery::issue` replaces a user's set and
+returns the new codes, for an app that hands them out itself; spending and clearing them is the login
+and profile pages' alone.
 
 - **Use:** at `POST /login/totp`, in the `recovery_code` field instead of the 6-digit `code` — no separate
   route. A recovery login lands on **`/profile`** rather than `/`, because the next thing that user needs

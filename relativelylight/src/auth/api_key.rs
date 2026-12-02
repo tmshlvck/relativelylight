@@ -218,7 +218,7 @@ pub async fn mint(
 }
 
 /// `user_id`'s keys, newest first.
-pub async fn list(db: &DatabaseConnection, user_id: i32) -> Result<Vec<entity::Model>, DbErr> {
+pub(crate) async fn list(db: &DatabaseConnection, user_id: i32) -> Result<Vec<entity::Model>, DbErr> {
     entity::Entity::find()
         .filter(entity::Column::UserId.eq(user_id))
         .order_by_desc(entity::Column::Id)

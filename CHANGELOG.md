@@ -93,6 +93,13 @@ is easy to miss in a diff.
   `profile_managers`, which now defaults to `["admin"]` itself. **Upgrade:**
   `.admin_group("x")` → `.profile_managers(["x"])`; drop it if it was `"admin"`
   ([MIGRATION-0.6.md §8](docs/MIGRATION-0.6.md#8-authadmin_group-is-gone-name-the-managers)).
+- **The helpers that change or read someone's credentials outside the profile pages are no longer
+  public:** `recovery::{consume, remaining, clear, normalize, display, SET_SIZE}`,
+  `passkey::{count, list, remove_all}` and `api_key::list`. Changing someone's credentials is
+  `/profile/{id}`'s alone, and `passkey::remove_all` showed why: it deleted the passkeys without
+  signing the account's sessions out, which the manager's page does. `recovery::issue`,
+  `api_key::mint` / `revoke` and every `meta_model()` stay. **Upgrade:** none expected; an app
+  that used one sends the operator to `/profile/{id}`.
 
 ### Added
 
