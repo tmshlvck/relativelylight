@@ -71,7 +71,7 @@ write](CRUD.md#when-the-database-refuses-a-write)).
 
 `MetaModel::label_columns(cols, sep)` is removed. A label of several columns is now an SQL
 expression ([`label_sql`](CRUD.md#row-labels)), the same one that labels a row from other tables.
-`label_column(col)` for one column stays, unchanged, and so does a `row_label` closure.
+`label_column(col)` for one column stays, unchanged. The `row_label` closure is gone too (§5).
 
 **The upgrade** is one line per model, joining the columns with `||` and `{self}` for the table:
 
@@ -123,13 +123,32 @@ async fn authorize(&self, op: Operation, caller: &Caller<'_>) -> Decision {
 A test calling a gate directly passes `&Caller::new(&headers)`. `Engine::decide` / `permits` and
 every `render_for` / `submit` still take the headers.
 
-## 5. New: labels from other tables, and `Crud::check`
+## 5. The `row_label` closure is gone
+
+`MetaModel::row_label` (and the `crud::RowLabel` type) is removed: a label is `label_column` or
+`label_sql`, both of which the database sorts and searches by ([CRUD.md → Row
+labels](CRUD.md#row-labels)). A closure that read one column was probed for it at registration; one
+that did more labelled rows that nothing could sort or search.
+
+```rust
+// 0.5
+author.row_label = Box::new(|r| r["name"].as_str().unwrap_or_default().into());
+author.row_label = Box::new(|r| format!("{} <{}>", r["name"], r["email"]));
+// 0.6
+author.label_column("name");
+author.label_sql("{self}.name || ' <' || {self}.email || '>'");
+```
+
+A closure that only repeated the default (`name`, else `title`, `username`, `bio`, `label`) can just
+go.
+
+## 6. New: labels from other tables, and `Crud::check`
 
 Nothing to change for this one, but it is what 0.6 offers where an app worked around labels before:
 
 - **A label that needs another table**, for example a licence named by its holder, used to be a
   `row_label` closure, which couldn't be sorted or searched, or a column the app kept in sync. It is
-  now `label_sql`, and the closure or the synced column can go:
+  now `label_sql`, and the synced column can go:
 
   ```rust
   license.label_sql(

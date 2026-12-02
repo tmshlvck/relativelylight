@@ -106,7 +106,7 @@ pub use engine::{
     EntityMeta, Error, FieldDisplay, ListQuery, LogicalType, Page, Result, RowItem, ValidationErrors,
 };
 pub use fmt::{esc, esc_str, truncate, Fmt, FmtCtx, RowClass, RowCtx};
-pub use meta::{MetaField, MetaRelation, ReadTransform, RowLabel, RowValidator, Validator, WriteTransform};
+pub use meta::{MetaField, MetaRelation, ReadTransform, RowValidator, Validator, WriteTransform};
 pub use registry::Crud;
 pub use seaorm::MetaModel;
 pub use ui::{Admin, Done, Form, Mode, Outcome, Picker, RelationField, Table, ViewState, CSS, JS};

@@ -115,20 +115,8 @@ async fn engine_with(label: Label) -> Engine {
         Label::Declared => {
             z.label_column("origin");
         }
-        // The escape hatch an app reaches for: a plain closure reading one column.
-        Label::Closure => {
-            z.row_label = Box::new(|r| r["origin"].as_str().unwrap_or_default().to_string());
-        }
-        // A label SQL cannot reproduce — two columns joined together.
-        Label::Computed => {
-            z.row_label = Box::new(|r| {
-                format!(
-                    "{} ({})",
-                    r["origin"].as_str().unwrap_or_default(),
-                    r["kind"].as_str().unwrap_or_default()
-                )
-            });
-        }
+        // Nothing declared, and no column the default label reads (`name`, `title`, …): `#<pk>`.
+        Label::Undeclared => {}
     }
 
     let mut crud = Crud::new(db);
@@ -139,8 +127,7 @@ async fn engine_with(label: Label) -> Engine {
 
 enum Label {
     Declared,
-    Closure,
-    Computed,
+    Undeclared,
 }
 
 /// A query as a table would build it: 25 rows a page unless [`Q::page`] says otherwise.
@@ -221,21 +208,11 @@ async fn sorting_by_a_relation_orders_by_the_shown_label_not_the_foreign_key() {
 }
 
 #[tokio::test]
-async fn a_row_label_closure_that_reads_one_column_is_still_sortable() {
-    // The probe's whole point: an app that already assigns the common one-column closure gets a
-    // sortable relation without rewriting it as `label_column`.
-    let e = engine_with(Label::Closure).await;
-    let page = list(&e, "record", q().sort("zone")).await.expect("lists");
-    assert_eq!(zone_labels(&page)[0], "alpha.example.");
-    assert_eq!(page.total, 7);
-}
-
-#[tokio::test]
-async fn a_label_that_is_not_a_single_column_is_refused_rather_than_ordered_by_a_guess() {
-    let e = engine_with(Label::Computed).await;
+async fn a_label_that_is_no_column_is_refused_rather_than_ordered_by_a_guess() {
+    let e = engine_with(Label::Undeclared).await;
     let err = list(&e, "record", q().sort("zone"))
         .await
-        .expect_err("a label SQL can't reproduce must not be silently ordered by one of its parts");
+        .expect_err("a label that is no column must not be ordered by a guess");
     assert!(err.to_string().contains("zone"), "the error names the column: {err}");
 
     // Unsorted listing is unaffected — the control.
@@ -244,7 +221,7 @@ async fn a_label_that_is_not_a_single_column_is_refused_rather_than_ordered_by_a
 
 #[tokio::test]
 async fn the_columns_say_which_ones_can_be_sorted() {
-    for (label, zone_sortable) in [(Label::Declared, true), (Label::Computed, false)] {
+    for (label, zone_sortable) in [(Label::Declared, true), (Label::Undeclared, false)] {
         let e = engine_with(label).await;
         // What the UI reads to decide whether a header is a link — and what the backend then honours.
         let cols = e.columns("record").expect("registered");

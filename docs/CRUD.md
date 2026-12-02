@@ -56,7 +56,6 @@ add labels/help/defaults, attach validators, or declare N:M.
 | `.relation(name)` / `.relations()` | mut / read | Tweak / iterate a relation. |
 | `.relate(&other)` | mut | Declare a relation to another model — **required for N:M**. Chainable. |
 | `slug: String` | field | URL segment; default `slugify(table_name)`. Override before register. |
-| `row_label: Box<dyn Fn(&Value) -> String + ...>` | field | Row's display label; default fallback chain ([row labels](#row-labels)). |
 | `.label_column(col)` | mut | Label rows by one column — and let *other* entities sort and search by a relation pointing here ([row labels](#row-labels)). |
 | `.label_sql(sql)` | mut | The same for an SQL expression the database computes: several columns, or other tables. |
 | `validate_row: Option<...>` | field | Cross-field validator (see [validation](#validation--transforms)). |
@@ -75,7 +74,6 @@ post.field("views").read_only = true;
 post.field("title").label = Some("Title".into());
 post.field("title").description = Some("The post headline.".into());
 post.slug = "articles".into();                     // ?entity=articles
-post.row_label = Box::new(|row| row["title"].as_str().unwrap_or_default().to_string());
 post.relate(&tag);
 ```
 
@@ -85,7 +83,8 @@ post.relate(&tag);
 
 A row's **label** is how another table shows and picks it: in a relation's cell and the View, a
 `<select>`'s options, the picker's list, a chip, a filter's dropdown, an exported relation. The
-default is the first present of `name | title | username | bio | label`, else `#<pk>`.
+default is the first present of `name | title | username | bio | label`, else `#<pk>`; the first of
+those the entity has as a text column is what a relation pointing here sorts and searches by.
 
 Declare it so the database knows it, and it can be sorted and searched by too: another entity then
 sorts by a relation pointing here (`?sort=author` orders by the author's label, not `author_id`) and
@@ -125,17 +124,8 @@ work_log.label_sql(
   people still sees the holder's name, as with any relation's label. Write the label as what every
   reader of the entity may see.
 
-Either one replaces `row_label` with the text the database computes. Assigning `row_label`
-afterwards changes the text shown, not what sorts and searches.
-
-**A label in code** is a `row_label` closure. One that reads one column is recognised, by probing it
-once at registration, and sorts and searches as `label_column` would. Anything else labels rows
-only: relations pointing at it report `sortable: false` and are not searched by it.
-
-```rust
-author.row_label = Box::new(|r| r["name"].as_str().unwrap_or_default().into()); // probed: one column
-author.row_label = Box::new(|r| format!("{} <{}>", r["name"], r["email"]));     // code: label only
-```
+An entity with neither a declared label nor one of the default's columns is labelled `#<pk>`, and
+relations pointing at it are neither sortable (`sortable: false`) nor searched by it.
 
 <a id="entity-wide-settings"></a>
 

@@ -245,8 +245,7 @@ fn decimal_fits(ct: &ColumnType, v: Value) -> std::result::Result<Value, String>
 /// A row's label as one SQL expression over its table, written with `{self}` for that table: what the
 /// database computes beside the row to show it ([`LABEL_AS`]), and what a relation pointing here
 /// sorts and searches by. Made by [`label_sql`](MetaModel::label_sql), by
-/// [`label_column`](MetaModel::label_column), or found at registration when `row_label` reads one
-/// column.
+/// [`label_column`](MetaModel::label_column), or the default column ([`default_label_column`]).
 #[derive(Clone)]
 struct Label {
     sql: String,
@@ -283,10 +282,23 @@ fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-/// The label the database computed beside a row ([`LABEL_AS`]): the `row_label` of a model whose
-/// label is SQL.
+/// The label the database computed beside a row ([`LABEL_AS`]).
 fn computed_label(row: &Value) -> String {
     row.get(LABEL_AS).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+/// The column [`default_label`] reads first, among those this entity has: the label relations
+/// pointing here sort and search by until the app declares one.
+fn default_label_column(fields: &[MetaField]) -> Option<String> {
+    let text = |f: &&MetaField| {
+        matches!(
+            f.logical_type,
+            LogicalType::Text | LogicalType::Uuid | LogicalType::Enum | LogicalType::Date | LogicalType::DateTime
+        )
+    };
+    ["name", "title", "username", "bio", "label"]
+        .into_iter()
+        .find_map(|key| fields.iter().filter(text).find(|f| f.name == key).map(|f| f.name.clone()))
 }
 
 /// A model read with its label beside it: the `Model` from its own columns, and the label from the
@@ -447,10 +459,6 @@ impl SeaRegistry {
         E::ActiveModel: ActiveModelTrait<Entity = E> + Default + Send + Sync,
     {
         let table = model.table.clone();
-        // Last moment the app can still have been configuring `row_label`, so the first at which
-        // asking what column it reads gives a stable answer.
-        let mut model = model;
-        model.resolve_label_column();
         let acc = Arc::new(SeaAccessor { db, model, registry: self.clone() });
         // Same instance serves two roles: a sibling row source (weak, for relation resolution) and
         // the engine's accessor (strong, keeps it alive).
@@ -495,12 +503,14 @@ fn link(target: Option<&dyn SeaRow>, raw: &Value) -> Value {
 pub struct MetaModel<E: EntityTrait> {
     /// Public identifier / URL segment. Defaults to `slugify(table_name)`; override before register.
     pub slug: String,
-    pub row_label: RowLabel,
     pub validate_row: Option<RowValidator>,
     /// The label as SQL — what lets a relation pointing here sort and search by it. Set by
-    /// [`label_sql`](MetaModel::label_sql) or [`label_column`](MetaModel::label_column), or found
-    /// at registration when `row_label` reads one column. `None`: none of these.
+    /// [`label_sql`](MetaModel::label_sql) or [`label_column`](MetaModel::label_column), else the
+    /// [`default_label_column`]. `None`: the label is `#<pk>`, and nothing sorts by it.
     label: Option<Label>,
+    /// The label shown is the one the database computed ([`computed_label`]); else [`default_label`],
+    /// which falls past a NULL to the next conventional column.
+    declared_label: bool,
     table: String,
     fields: Vec<MetaField>,
     relations: Vec<MetaRelation>,
@@ -524,7 +534,7 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
         let raw = introspect_relations::<E>();
         let fk_cols: Vec<String> = raw.iter().filter(|r| r.owns_fk).map(|r| r.from_col.clone()).collect();
 
-        let fields = <E::Column as Iterable>::iter()
+        let fields: Vec<MetaField> = <E::Column as Iterable>::iter()
             .map(|c| {
                 let name = c.as_str().to_string();
                 let is_pk = name == pk;
@@ -576,9 +586,9 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
 
         Self {
             slug,
-            row_label: Box::new(default_label),
             validate_row: None,
-            label: None,
+            label: default_label_column(&fields).map(|c| Label::column(&c)),
+            declared_label: false,
             table,
             fields,
             relations,
@@ -650,8 +660,8 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
 
     /// Label rows by one of their columns, and let relations pointing here sort (as the column's
     /// type: numbers as numbers) and search by it. A label of several columns, or of other tables, is
-    /// [`label_sql`](MetaModel::label_sql). Setting `row_label` to read one column does the same for
-    /// that column. Panics if the column isn't this entity's, as [`field`](MetaModel::field).
+    /// [`label_sql`](MetaModel::label_sql). Panics if the column isn't this entity's, as
+    /// [`field`](MetaModel::field).
     pub fn label_column(&mut self, col: &str) -> &mut Self {
         if !self.fields.iter().any(|f| f.name == col) {
             panic!("{}: no column '{col}' to label rows by. It has: {}", self.table, self.field_names());
@@ -661,9 +671,17 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
 
     /// Make `label` the row's label, shown as the database computes it.
     fn set_label(&mut self, label: Label) -> &mut Self {
-        self.row_label = Box::new(computed_label);
         self.label = Some(label);
+        self.declared_label = true;
         self
+    }
+
+    /// The label a raw row (read with [`LABEL_AS`] beside it) is shown by.
+    fn label_text(&self, raw: &Value) -> String {
+        match self.declared_label {
+            true => computed_label(raw),
+            false => default_label(raw),
+        }
     }
 
     /// The words a form shows when the database refuses a write to this entity through the
@@ -770,13 +788,6 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
     {
         self.meta.row_class = Some(RowClass::new(class));
         self
-    }
-
-    /// Settle the label at registration, once `row_label` is final.
-    fn resolve_label_column(&mut self) {
-        if self.label.is_none() {
-            self.label = probe_label_column(&self.fields, &self.row_label).map(|c| Label::column(&c));
-        }
     }
 
     /// Declare a relation to another model (required for N:M). Chainable.
@@ -998,48 +1009,6 @@ fn relation_column(r: &MetaRelation) -> Column {
         create: r.create,
         picker_threshold: r.picker_threshold,
     }
-}
-
-/// Discover which column (if any) `row_label` reads, by calling it once on a synthetic row.
-///
-/// Each text-ish column gets a distinct sentinel; the label that comes back either **is** one of them —
-/// in which case the closure is "read that column", and an `ORDER BY` on it reproduces exactly the
-/// order a reader sees — or it isn't, and relations pointing at this model are simply not sortable.
-///
-/// Probing beats assuming. `row_label` is a public field with no setter to hook, so a model that
-/// overrode it is indistinguishable from one that didn't; picking a likely-looking column by name
-/// instead would order the list by a column whose values are not the ones on screen, which is worse
-/// than refusing. It also means an app that already assigns the common one-column closure gets
-/// sortable relations without changing a line.
-///
-/// Non-text columns get a type-appropriate value rather than a sentinel, so a closure like
-/// `|r| r["ttl"].as_i64().unwrap()` doesn't panic on the probe row; a label built from a number is
-/// not something we would order as text anyway.
-fn probe_label_column(fields: &[MetaField], row_label: &RowLabel) -> Option<String> {
-    let mut probe = Map::new();
-    let mut sentinels: Vec<(String, String)> = Vec::new();
-    for (i, f) in fields.iter().enumerate() {
-        let v = match f.logical_type {
-            LogicalType::Text
-            | LogicalType::Uuid
-            | LogicalType::Enum
-            | LogicalType::Date
-            | LogicalType::DateTime => {
-                // Control characters at both ends: no real label can collide with it by accident.
-                let s = format!("\u{1}rl-label-probe-{i}\u{1}");
-                sentinels.push((f.name.clone(), s.clone()));
-                Value::String(s)
-            }
-            LogicalType::Int => json!(0),
-            LogicalType::Float => json!(0.0),
-            LogicalType::Decimal => json!("0"),
-            LogicalType::Bool => json!(false),
-            LogicalType::Json | LogicalType::Other => Value::Null,
-        };
-        probe.insert(f.name.clone(), v);
-    }
-    let got = row_label(&Value::Object(probe));
-    sentinels.into_iter().find(|(_, s)| *s == got).map(|(name, _)| name)
 }
 
 struct RawRel {
@@ -1347,7 +1316,7 @@ where
             .iter()
             .map(|raw| RowItem {
                 id: raw.get(pk_col).cloned().unwrap_or(Value::Null),
-                label: (self.model.row_label)(raw),
+                label: self.model.label_text(raw),
                 row: finished.next(),
             })
             .collect())
@@ -1532,7 +1501,7 @@ where
         self.model.pk.clone()
     }
     fn label_of(&self, raw: &Value) -> String {
-        (self.model.row_label)(raw)
+        self.model.label_text(raw)
     }
     fn label(&self) -> Option<Label> {
         self.model.label.clone()
@@ -1915,6 +1884,15 @@ mod nullable_tests {
         pub enum Relation {}
 
         impl ActiveModelBehavior for ActiveModel {}
+    }
+
+    #[test]
+    fn the_default_label_is_the_first_conventional_text_column() {
+        let mm = MetaModel::new(thing::Entity);
+        assert_eq!(mm.label.as_ref().map(|l| l.sql.as_str()), Some("{self}.\"name\""));
+        assert!(!mm.declared_label, "shown by `default_label`, which falls past a NULL");
+        let row = json!({"id": 3, "name": null});
+        assert_eq!(mm.label_text(&row), "#3");
     }
 
     /// The published shape the renderer sees for each column.

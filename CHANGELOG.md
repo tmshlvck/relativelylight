@@ -59,6 +59,11 @@ is easy to miss in a diff.
   ([MIGRATION-0.6.md §4](docs/MIGRATION-0.6.md#4-a-gate-is-handed-a-caller-not-the-headers)).
 - **`crud::Mode` and `crud::Done` are `#[non_exhaustive]`**: each has grown with a new dialog or
   report, and will again. **Upgrade:** a `match` on either gains a wildcard arm.
+- **`MetaModel::row_label` is removed**, with `crud::RowLabel`: a label is `label_column` or
+  `label_sql`, one way that the database also sorts and searches by. The default label is unchanged;
+  its column is now chosen when the model is built, where it was found by calling the closure on a
+  made-up row. **Upgrade:** a closure reading one column becomes `label_column(col)`, anything else
+  `label_sql(…)` ([MIGRATION-0.6.md §5](docs/MIGRATION-0.6.md#5-the-row_label-closure-is-gone)).
 
 ### Added
 

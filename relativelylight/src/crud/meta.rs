@@ -7,7 +7,6 @@ use serde_json::{Map, Value};
 pub type Validator = Box<dyn Fn(&Value) -> std::result::Result<(), String> + Send + Sync>;
 pub type WriteTransform = Box<dyn Fn(Value) -> Value + Send + Sync>;
 pub type ReadTransform = Box<dyn Fn(&Value) -> Value + Send + Sync>;
-pub type RowLabel = Box<dyn Fn(&Value) -> String + Send + Sync>;
 pub type RowValidator =
     Box<dyn Fn(&Map<String, Value>) -> std::result::Result<(), ValidationErrors> + Send + Sync>;
 
