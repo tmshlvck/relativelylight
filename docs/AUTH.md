@@ -517,8 +517,7 @@ let auth = Auth::new(db, Lockout::default()
 `0` failures switches a counter off completely — nothing is read, nothing is written. A duration of
 `0` is *not* the way to do that: it is clamped to 1 second, so rows are still written and the lock
 just expires immediately. The two windows are independent, and the address budget is far looser
-than the account one, since a locked address turns away every caller sharing it (CGNAT, an office
-NAT) ([why](AUTH-SECURITY.md#lockout)).
+than the account one ([why](AUTH-SECURITY.md#lockout)).
 
 **Who is the client?** The per-address half uses the `RealIp` that `middleware::resolve_real_ip`
 resolved (§4). Use the same value for your own logging, audit rows and limits, so a failed login and a
@@ -538,7 +537,7 @@ It does *not* exempt the account counter, and there is deliberately **no usernam
 still covers the common case of one account being guessed at, just not spraying across many.
 
 **The app's own credential checks share these counters.** An app that authenticates callers itself —
-HTTP Basic on a machine endpoint, a DDNS update URL — must not keep a second limiter
+HTTP Basic on a machine endpoint, a DDNS update URL — keeps no second limiter
 ([why](AUTH-SECURITY.md#lockout)). (API keys, §5k, already count against the address counter inside
 `identify_key`.)
 

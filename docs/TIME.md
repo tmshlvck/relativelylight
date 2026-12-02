@@ -9,7 +9,7 @@ timezone database.
 - [2. The zone for one request: `Tz`](#2-the-zone-for-one-request-tz)
 - [3. The picker, and the first visit](#3-the-picker-and-the-first-visit)
 - [4. What follows the zone](#4-what-follows-the-zone)
-- [5. DST, and why the server does this](#5-dst-and-why-the-server-does-this)
+- [5. DST](#5-dst)
 - [6. Choosing a policy](#6-choosing-a-policy)
 - [7. Reference: the flow for one datetime column](#7-reference-the-flow-for-one-datetime-column)
 
@@ -177,7 +177,7 @@ The CSV row is the one worth pausing on. While the zone was known only to the br
 out in UTC and someone reconciled them by hand. That is the concrete reason this work moved to the
 server, and `docs/CRUD.md` § CSV describes the round-trip.
 
-## 5. DST, and why the server does this
+## 5. DST
 
 A wall-clock reading is not always a unique instant:
 
@@ -187,12 +187,9 @@ A wall-clock reading is not always a unique instant:
 - **A fold** (fall back): `2024-11-03T01:30` happens twice in `America/New_York`. The reading before
   the fold is taken.
 
-Both are decided once, in one place, by a library with the IANA rules — not by whichever browser
-happened to submit the form. The cases are unit tests (`time.rs`), which is itself an argument for the
-move: the same behaviour in JavaScript could only be checked by driving a browser.
-
-Offsets are never stored, so a zone whose rules change (and they do, by political decision) reinterprets
-the stored integers correctly on the next render. That is the whole reason the column is UTC seconds.
+Both are decided on the server, by `jiff` with the IANA rules, not by the browser that submitted the
+form. Offsets are never stored, so a zone whose rules change reinterprets the stored integers
+correctly on the next render.
 
 ## 6. Choosing a policy
 

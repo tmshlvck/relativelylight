@@ -804,9 +804,8 @@ still gets the stored value, and wins over the label in its column.
 
 A `NUMERIC` / `DECIMAL` column (`ColumnType::Decimal` or `Money`) is `LogicalType::Decimal`: its
 field is a `rust_decimal::Decimal`, and the value goes from the form to the database and back
-**without passing through an `f64`**. `0.1 + 0.2` is `0.3`, a price typed `1234.56` is stored as
-`1234.56`, and a quantity of `0.3` hours is never `0.29999999999999999`. There is nothing to
-configure. SeaORM's `with-rust_decimal` (one of its defaults) is always on in the crate.
+**without passing through an `f64`**: a price typed `1234.56` is stored as `1234.56`. There is
+nothing to configure ([why](DESIGN.md#crud)).
 
 ```rust
 #[sea_orm(column_type = "Decimal(Some((10, 2)))")]
@@ -816,24 +815,20 @@ pub weight_kg: Option<Decimal>, // NUMERIC, any scale
 
 - **A decimal is its text**, everywhere a value is JSON: a row (`"price": "12.50"`), the body of a
   write, `FmtCtx::value()` and `on_read` / `on_write`, the CSV cell and the edit form's input. This
-  is `rust_decimal`'s own serde form. A JSON number would be an `f64` to most readers, including
-  `serde_json`, so the crate never produces one. A write may still carry one (`"qty": 7`), which is
-  read as the text it prints as. A validator reads the value with `crud::parse_decimal`, not
+  is `rust_decimal`'s own serde form; the crate never produces a JSON number for one. A write may
+  still carry one (`"qty": 7`), which is read as the text it prints as. A validator reads the value with `crud::parse_decimal`, not
   `as_f64()`.
 - **What is accepted**: an optional sign, digits and at most one decimal **point**: `12`, `-0.30`,
-  `.5`. There is no decimal comma, no thousands separator and no exponent. `1,5` is one and a half
-  in Prague and fifteen in London, and a CSV cell can't say which. Anything else is the field's
+  `.5`. There is no decimal comma, no thousands separator and no exponent. Anything else is the field's
   error, `expected a decimal number, like 12.50`, on the form and in an import's row report, and
   nothing is written. The value is never rounded. A value with more digits than a `Decimal` holds
   (about 28 significant digits) is refused.
-- **The column's precision and scale are enforced by the crate**, with a readable error. PostgreSQL
-  would round `1.234` into `NUMERIC(10, 2)` as `1.23`, and answer a value too large with a bare
-  "numeric field overflow". So `1.234` there is `at most 2 decimal places`, and `123456789.5` is
+- **The column's precision and scale are enforced by the crate**, with a readable error, rather
+  than left to the database. In `NUMERIC(10, 2)`, `1.234` is `at most 2 decimal places`, and `123456789.5` is
   `too large: at most 8 digits before the decimal point`. Trailing zeros don't count: `1.500` fits.
   An unconstrained `NUMERIC` takes any scale.
 - **The form input** is a text input with `inputmode="decimal"` (the numeric keyboard on a phone)
-  and a `pattern` of the rule above. It is not `type="number"`, whose spinner steps by 1 and whose
-  value a browser may read as a float. A range filter's bounds are number inputs with `step="any"`,
+  and a `pattern` of the rule above, not `type="number"`. A range filter's bounds are number inputs with `step="any"`,
   read server-side by the same rule.
 - **Filters, ranges, sort and search compare numbers.** `filter[price]=0.30` is bound as a decimal
   and finds a stored `0.3`. A value that isn't a decimal matches nothing. `9.5` sorts before
