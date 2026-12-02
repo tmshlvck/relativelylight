@@ -21,12 +21,12 @@ reason can put them back.
 
   ```rust
   use relativelylight::crud::parse_decimal;
-  invoice.field("discount").validate = Some(Box::new(|v| {
+  invoice.field("discount").validate(|v| {
       match v.as_str().and_then(parse_decimal) {
           Some(d) if d.is_sign_negative() => Err("can't be negative".into()),
           _ => Ok(()),   // NULL passes; a non-number was already refused
       }
-  }));
+  });
   ```
 
   `validate_str` works on a decimal column as it is, since the value is a string.
@@ -142,7 +142,28 @@ author.label_sql("{self}.name || ' <' || {self}.email || '>'");
 A closure that only repeated the default (`name`, else `title`, `username`, `bio`, `label`) can just
 go.
 
-## 6. New: labels from other tables, and `Crud::check`
+## 6. `MetaField` and `MetaRelation`: one way in for each setting
+
+Plain settings (`read_only`, `hidden`, `label`, `options`, `required`, …) stay fields. Everything
+else is set through its method, and what introspection read from the entity is read-only
+([CRUD.md → `MetaField`](CRUD.md#metafield)):
+
+| 0.5 | 0.6 |
+|---|---|
+| `f.validate = Some(Box::new(c))` | `f.validate(c)` |
+| `f.on_write = Some(Box::new(c))` / `f.on_read = …` | `f.on_write(c)` / `f.on_read(c)` |
+| `f.format_cell = Some(…)` / `f.format_view = …` | `f.format_cell(c)` / `f.format_view(c)` |
+| `f.option_labels = vec![…]` | `f.option_labels([…])` |
+| `f.display = Some(FieldDisplay::Textarea { rows: 8 })` | `f.textarea(8)` (and `datetime()`, `radio()`, `range(…)`, `email()`, `url()`) |
+| `r.links = Some(true)` / `r.create = …` / `r.picker_threshold = …` | `r.links(true)` / `r.create(…)` / `r.picker_threshold(…)` |
+| reading `f.name`, `f.logical_type`, `f.is_pk`, `f.nullable` | `f.name()`, `f.logical_type()`, `f.is_pk()`, `f.nullable()` |
+| reading `r.name`, `r.target`, `r.cardinality` | `r.name()`, `r.target()`, `r.cardinality()` |
+
+`MetaField::is_fk` is gone (it was never read; an FK column is `hidden` by default), and so are
+`MetaRelation::owns_fk` / `fk_column` from the public surface. Writing any of these facts used to
+compile and then break the engine silently.
+
+## 7. New: labels from other tables, and `Crud::check`
 
 Nothing to change for this one, but it is what 0.6 offers where an app worked around labels before:
 

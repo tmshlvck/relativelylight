@@ -195,41 +195,41 @@ There is no `impl Into<ColumnName>` that would let you drop the `.as_str()`. Rus
 
 ### `MetaField`
 
+Plain settings are fields; everything else is a method. What introspection read from the entity is
+read-only: `name()`, `logical_type()` (`Int | Float | Decimal | Bool | Text | Date | DateTime | Uuid |
+Json | Enum | Other`), `is_pk()`, `nullable()`.
+
 ```rust
 pub struct MetaField {
-    // introspected (informational):
-    pub name: String,
-    pub logical_type: LogicalType,   // Int | Float | Decimal | Bool | Text | Date | DateTime | Uuid | Json | Enum | Other
-    pub is_pk: bool,
-    pub is_fk: bool,
     // visibility (change freely):
-    pub read_only: bool,   // in reads, ignored on write        default: true if is_pk or a native date-time
+    pub read_only: bool,   // in reads, ignored on write        default: true if the PK or a native date-time
     pub write_only: bool,  // in writes, omitted from reads      default: false (e.g. password)
     pub create_only: bool, // written on create, never by update default: false (e.g. a first password)
-    pub hidden: bool,      // in neither reads/writes/metadata   default: true if is_fk
+    pub hidden: bool,      // in neither reads/writes/metadata   default: true for an FK column
     pub searchable: bool,  // the search box looks here           default: true (never if hidden/write-only)
-    // presentation (optional; surfaced in metadata for the UI):
+    // presentation:
     pub label: Option<String>,
     pub description: Option<String>,
-    pub default: Option<Value>,        // create-form default (edit uses the row)
-    pub display: Option<FieldDisplay>, // form-input override (see widget overrides below)
-    // hooks (optional; all None):
-    pub validate:  Option<Box<dyn Fn(&Value) -> Result<(), String> + ...>>,
-    pub nullable:  bool,        // from the entity: does the column accept NULL? (read-only info)
-    pub required:  bool,        // NOT NULL + no default + not the PK → a create must carry it
-    pub options: Vec<String>,   // allowed values; introspected from an enum column, or set (options_from / by hand)
-    pub option_labels: Vec<(String, String)>, // how options are shown, (value, label); display only
-    pub blank_is_null: bool,    // nullable + empty string submitted → store NULL (default true)
-    pub on_write:  Option<Box<dyn Fn(Value) -> Value + ...>>,   // storage codec, inbound  (e.g. hash)
-    pub on_read:   Option<Box<dyn Fn(&Value) -> Value + ...>>,  // storage codec, outbound: on_write's inverse
-    pub format_cell: Option<Fmt>,  // display: HTML for a table's cells        (set with .format_cell(..))
-    pub format_view: Option<Fmt>,  // display: HTML where one row is shown     (set with .format_view(..))
+    pub default: Option<Value>,  // create-form default (edit uses the row)
+    // what a write must be:
+    pub required: bool,          // NOT NULL + no default + not the PK → a create must carry it
+    pub options: Vec<String>,    // allowed values; introspected from an enum column, or set (options_from / by hand)
+    pub blank_is_null: bool,     // nullable + empty string submitted → store NULL (default true)
 }
 ```
 
+| Method | Sets |
+|---|---|
+| `.validate(f)` / `.validate_str(f)` / `.validate_int(f)` | the field's validator ([validation](#validation--transforms)) |
+| `.on_write(f)` / `.on_read(f)` | the storage codec, an inverse pair ([below](#a-columns-way-in-and-out)) |
+| `.format_cell(f)` / `.format_view(f)` | display HTML for a table's cells / where one row is shown ([formatters](#display-formatters--how-a-field-is-shown)) |
+| `.option_labels([…])`, `.options_from::<E>()`, `.options_from_display::<E>()` | how options are shown; the options from an enum |
+| `.datetime()`, `.textarea(n)`, `.radio()`, `.range(…)`, `.email()`, `.url()` | the widget ([overrides](#widget-overrides--picking-the-form-input-per-field)) |
+| `.password()` | a write-only, hashed secret (below) |
+
 Defaults tie behavior to structure: **PK → `read_only`**, **FK → `hidden`** (represented by its
-relation). The three visibility flags cover both directions — a write-only secret uses
-`write_only = true` + `on_write = hash`. `on_read`/`on_write` are a **storage codec**, an inverse pair,
+relation). The three visibility flags cover both directions — a write-only secret is
+`write_only = true` plus an `on_write` that hashes. `on_read`/`on_write` are a **storage codec**, an inverse pair,
 not a display hook: the edit form is filled from `on_read`, so a value masked there is saved back
 masked. See [A column's way in and out](#a-columns-way-in-and-out).
 
@@ -281,7 +281,7 @@ money: carried as text and never through an `f64` ([Money](#money)).
 
 ### Widget overrides — picking the form input per field
 
-`display` is the general form of the datetime helper: the input a field gets is derived from its type
+The datetime helper is one of these: the input a field gets is derived from its type
 (a number input for a number, a switch for a bool, a date input for a `Date`, a text input otherwise),
 and these override that where the type alone can't know better. **Only the form input changes** —
 `datetime` aside, cells keep rendering the plain value, because a table row is no place for a slider.
@@ -392,24 +392,17 @@ are writable by default; inverse to-many (has_many) is read-only by default.
 
 ```rust
 pub struct MetaRelation {
-    pub name: String,
-    pub target: String,              // target table name (mapped to the target's slug for the API)
-    pub cardinality: Cardinality,    // ToOne | ToMany
-    pub owns_fk: bool,               // true = the FK is on this row (belongs_to)
-    pub fk_column: Option<String>,   // Some when owns_fk
     pub read_only: bool,
     pub hidden: bool,
+    pub searchable: bool,            // the search box matches its labels (default true)
     pub label: Option<String>,
     pub description: Option<String>,
-    pub links: Option<bool>,         // label links to the row; None = as Engine::picker_view says
-    pub create: Option<bool>,        // "+ New" on the field; None = as Engine::picker_create says
-    pub picker_threshold: Option<u64>, // rows a <select> lists; None = as Engine::picker_threshold says
-    pub searchable: bool,            // the search box matches its labels (default true)
 }
 ```
 
-`links`, `create` and `picker_threshold` are this relation's own answer to the app-wide settings,
-set with `model.relation("author").links(true)` / `.create(false)` / `.picker_threshold(200)`: see
+Read-only: `name()`, `target()` (the target's table) and `cardinality()` (`ToOne | ToMany`). The
+relation's own answer to the app-wide picker settings is a method each,
+`model.relation("author").links(true)` / `.create(false)` / `.picker_threshold(200)`: see
 [Per relation](#per-relation-one-switch-each).
 
 ## Reading and writing
@@ -606,7 +599,7 @@ A value passes through up to three layers, and only the outer two take your code
 | Layer | Stored → page | Typed → stored | Configured on |
 |---|---|---|---|
 | **Storage codec** — every surface: UI, CSV, your own `Engine` calls | `on_read` | coercion, `blank_is_null`, `validate`, then `on_write` | the model (`MetaField`) |
-| **Typed text** — the form and CSV, one shared reading | built in by type: a datetime in the caller's zone, a relation as its id(s), else the value as text | built in by type: numbers and JSON parsed, a datetime read in the caller's zone, the blank rules below | the model (`display`: `.datetime()`, `.textarea()`, …) |
+| **Typed text** — the form and CSV, one shared reading | built in by type: a datetime in the caller's zone, a relation as its id(s), else the value as text | built in by type: numbers and JSON parsed, a datetime read in the caller's zone, the blank rules below | the model (the widget: `.datetime()`, `.textarea()`, …) |
 | **Display** — the table's cells and the one-row views only | built in by type (a bool badge, a relation's label), or the field's `format_cell` / `format_view` | — | the model (`MetaField`) |
 
 - **The codec is an inverse pair.** `on_read`'s output is what *every* read returns, the edit form
@@ -617,18 +610,18 @@ A value passes through up to three layers, and only the outer two take your code
 - **The form and CSV read typed text the same way**, so a blank input and a blank cell mean the same
   thing: on a text column `""` (stored as `NULL` on a nullable one unless `blank_is_null` is off), on
   anything else (a number, a bool, a date, a `.datetime()`) `NULL` when nullable and otherwise "not sent" (the default on create, unchanged on
-  update); a write-only column left blank keeps its value. The input itself is chosen by `display`
+  update); a write-only column left blank keeps its value. The input itself is chosen by the widget
   and the type, and it round-trips with the reading — which is why there is no per-form transform
   hook: a pair of app closures that weren't exact inverses would corrupt the row on every save.
 - **Display is one-way.** `format_cell` and `format_view` are HTML for a page and never reach a form
-  or a file; `display` is the setting that changes every surface at once (an integer column shown,
+  or a file; the widget is the setting that changes every surface at once (an integer column shown,
   typed and exported as a datetime).
 
 ```rust
-post.field("title").validate = Some(Box::new(|v| {
+post.field("title").validate(|v| {
     if v.as_str().unwrap_or("").trim().is_empty() { Err("Title cannot be empty".into()) }
     else { Ok(()) }
-}));
+});
 post.validate_row = Some(Box::new(|fields| {
     let mut errs = relativelylight::crud::ValidationErrors::new();
     if fields.get("title") == fields.get("body") { errs.general("Title and body must differ."); }

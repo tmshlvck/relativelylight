@@ -64,6 +64,14 @@ is easy to miss in a diff.
   its column is now chosen when the model is built, where it was found by calling the closure on a
   made-up row. **Upgrade:** a closure reading one column becomes `label_column(col)`, anything else
   `label_sql(…)` ([MIGRATION-0.6.md §5](docs/MIGRATION-0.6.md#5-the-row_label-closure-is-gone)).
+- **`MetaField` and `MetaRelation` take each setting one way.** Plain settings stay fields;
+  `validate`, `on_write`, `on_read`, `format_cell`, `format_view`, `option_labels`, the widget
+  (`display`) and a relation's `links` / `create` / `picker_threshold` are set only through their
+  methods (`validate(f)`, `on_write(f)` and `on_read(f)` are new). The facts introspection read are
+  read-only: `name()`, `logical_type()`, `is_pk()`, `nullable()`, and a relation's `name()`,
+  `target()`, `cardinality()`. `MetaField::is_fk`, never read, is removed. **Upgrade:** assignments
+  become calls, `f.validate = Some(Box::new(c))` → `f.validate(c)`
+  ([MIGRATION-0.6.md §6](docs/MIGRATION-0.6.md#6-metafield-and-metarelation-one-way-in-for-each-setting)).
 
 ### Added
 

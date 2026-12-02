@@ -127,7 +127,7 @@ making an FQDN absolute, the canonical form of an IPv6 address. `validate::norma
 `validate::field::str_transform`:
 
 ```rust
-ns.field("target").on_write = Some(validate::field::str_transform(validate::normalize::ensure_trailing_dot));
+ns.field("target").on_write(validate::field::str_transform(validate::normalize::ensure_trailing_dot));
 ```
 
 `on_write` runs after the validators, so validate the raw shape and then canonicalize. A normalizer

@@ -10,14 +10,17 @@ pub type ReadTransform = Box<dyn Fn(&Value) -> Value + Send + Sync>;
 pub type RowValidator =
     Box<dyn Fn(&Map<String, Value>) -> std::result::Result<(), ValidationErrors> + Send + Sync>;
 
-/// A scalar field of an entity (config the user may tweak via `MetaModel::field`).
+/// A scalar field of an entity, configured through [`MetaModel::field`](crate::crud::MetaModel::field):
+/// plain settings are fields, everything else a method. What introspection read from the entity
+/// (its name, type, key and nullability) is read-only.
 #[non_exhaustive]
 pub struct MetaField {
-    // Informational — set by introspection:
-    pub name: String,
-    pub logical_type: LogicalType,
-    pub is_pk: bool,
-    pub is_fk: bool,
+    pub(crate) name: String,
+    pub(crate) logical_type: LogicalType,
+    pub(crate) is_pk: bool,
+    /// Whether the column accepts SQL NULL (read from the entity's `ColumnDef`). It decides what an
+    /// **empty** submitted input means — see [`blank_is_null`](Self::blank_is_null).
+    pub(crate) nullable: bool,
     /// The allowed values, when the column is an enumeration — empty for everything else.
     ///
     /// **Introspected** from `ColumnType::Enum` — a `DeriveActiveEnum` with `db_type = "Enum"` — so an
@@ -39,7 +42,7 @@ pub struct MetaField {
     /// forms, cells, the View dialog and filters. Display only: the database, URLs, CSV and the
     /// write check keep the stored value. An option without one shows as stored. See
     /// [`option_labels`](Self::option_labels) and [`options_from_display`](Self::options_from_display).
-    pub option_labels: Vec<(String, String)>,
+    pub(crate) option_labels: Vec<(String, String)>,
     /// Whether a write must carry a value for this column. Introspected as **NOT NULL, no default
     /// declared on the entity, and not the primary key** — the three facts that make an omission a
     /// database error rather than a legitimate blank.
@@ -55,11 +58,6 @@ pub struct MetaField {
     /// supply it — which is what spares a `created_at` filled by an `ActiveModelBehavior::before_save`
     /// hook, provided you marked it read-only (both examples do).
     pub required: bool,
-    /// Whether the column accepts SQL NULL (read from the entity's `ColumnDef`). Published on the
-    /// column, and it decides what an **empty** submitted input means — see
-    /// [`blank_is_null`](Self::blank_is_null).
-    pub nullable: bool,
-    // Visibility — you may change these:
     pub read_only: bool,
     pub write_only: bool,
     /// Written when the row is created, never by an update: the edit form leaves the field out, and
@@ -75,7 +73,9 @@ pub struct MetaField {
     pub label: Option<String>,       // display label (defaults to the field name in the UI)
     pub description: Option<String>, // help text shown under the field in forms
     pub default: Option<Value>,      // create-form default value (edit uses the row)
-    pub display: Option<FieldDisplay>, // presentation override (e.g. int-seconds → datetime)
+    /// The widget, set by [`datetime`](Self::datetime), [`textarea`](Self::textarea),
+    /// [`radio`](Self::radio), [`range`](Self::range), [`email`](Self::email) or [`url`](Self::url).
+    pub(crate) display: Option<FieldDisplay>,
     /// For a **nullable** text-ish column: store an empty submitted string as `NULL` rather than `""`
     /// (default `true`). A blank form input means "nothing here", and a column that is `NULL` for some
     /// rows and `""` for others is a trap for every later `is_some()` check. Set it `false` when an
@@ -83,33 +83,71 @@ pub struct MetaField {
     /// where `""` is the only way to say "empty" (that's what keeps `MetaField::password()`'s
     /// blank-means-no-password behaviour working).
     pub blank_is_null: bool,
-    // Optional user hooks:
-    pub validate: Option<Validator>,
-    /// The **storage codec**, inbound: the value a write carries → the value stored. Runs last on
-    /// every surface (form, CSV, your own `Engine` calls), after coercion, `blank_is_null` and
-    /// `validate`, so it sees the column's logical type — `MetaField::password` hashes here.
-    ///
-    /// Paired with [`on_read`](Self::on_read): if one is set, the other must undo it (a hash is the
-    /// exception — a write-only column is never read back). See `on_read` for why.
-    pub on_write: Option<WriteTransform>,
-    /// The **storage codec**, outbound: the stored value → the value every read returns — the table,
-    /// the View dialog, CSV export, your own `Engine::get`, **and the edit form**, which is filled
-    /// from it. So it must be what [`on_write`](Self::on_write) accepts back: saving an untouched
-    /// form writes `on_write(on_read(stored))`, and anything else silently rewrites the row.
-    ///
-    /// Which is why it is **not a display hook.** Masking a phone number here puts the mask in the
-    /// edit form, and the next save stores it. Shape a value for the page with
-    /// [`format_cell`](Self::format_cell) / [`format_view`](Self::format_view) (which no form
-    /// sees); keep a secret out of reads altogether with [`write_only`](Self::write_only) or
-    /// [`hidden`](Self::hidden).
-    pub on_read: Option<ReadTransform>,
-    /// The display formatter for a table's cells — see [`format_cell`](Self::format_cell).
-    pub format_cell: Option<Fmt>,
-    /// The display formatter where one row is shown — see [`format_view`](Self::format_view).
-    pub format_view: Option<Fmt>,
+    pub(crate) validate: Option<Validator>,
+    pub(crate) on_write: Option<WriteTransform>,
+    pub(crate) on_read: Option<ReadTransform>,
+    pub(crate) format_cell: Option<Fmt>,
+    pub(crate) format_view: Option<Fmt>,
 }
 
 impl MetaField {
+    /// The column's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The column's type, as the crate reads and writes it.
+    pub fn logical_type(&self) -> LogicalType {
+        self.logical_type
+    }
+
+    /// Whether the column is the primary key.
+    pub fn is_pk(&self) -> bool {
+        self.is_pk
+    }
+
+    /// Whether the column accepts SQL NULL.
+    pub fn nullable(&self) -> bool {
+        self.nullable
+    }
+
+    /// Check a written value: `Err(message)` refuses the write, shown under the field. Runs on every
+    /// surface after coercion and `blank_is_null`, before [`on_write`](Self::on_write); a `null`
+    /// reaches it too. For a string or an integer, [`validate_str`](Self::validate_str) and
+    /// [`validate_int`](Self::validate_int) are shorter.
+    pub fn validate<F>(&mut self, f: F) -> &mut Self
+    where
+        F: Fn(&Value) -> std::result::Result<(), String> + Send + Sync + 'static,
+    {
+        self.validate = Some(Box::new(f));
+        self
+    }
+
+    /// The **storage codec**, inbound: the value a write carries → the value stored. Runs last on
+    /// every surface (form, CSV, your own `Engine` calls), after the validator, so it sees the
+    /// column's logical type; [`password`](Self::password) hashes here. Paired with
+    /// [`on_read`](Self::on_read), which must undo it
+    /// ([CRUD.md → A column's way in and out](https://github.com/tmshlvck/relativelylight/blob/main/docs/CRUD.md#a-columns-way-in-and-out)).
+    pub fn on_write<F>(&mut self, f: F) -> &mut Self
+    where
+        F: Fn(Value) -> Value + Send + Sync + 'static,
+    {
+        self.on_write = Some(Box::new(f));
+        self
+    }
+
+    /// The **storage codec**, outbound: the stored value → the value every read returns, the edit
+    /// form included, so it must be what [`on_write`](Self::on_write) accepts back. **Not a display
+    /// hook**: a mask here is saved by the next edit; shape a value for the page with
+    /// [`format_cell`](Self::format_cell) / [`format_view`](Self::format_view).
+    pub fn on_read<F>(&mut self, f: F) -> &mut Self
+    where
+        F: Fn(&Value) -> Value + Send + Sync + 'static,
+    {
+        self.on_read = Some(Box::new(f));
+        self
+    }
+
     /// Configure this field as a **password**. In one call it becomes
     /// write-only (accepted on write, never returned in reads), labelled `"Password"` (unless you've
     /// already set a label), blank by default, and hashed with argon2id via an `on_write` hook — so
@@ -348,8 +386,7 @@ impl MetaField {
         self
     }
 
-    /// Attach a string [validator](crate::validate) — sugar over setting [`validate`](Self::validate)
-    /// via [`validate::field::str_field`](crate::validate::field::str_field):
+    /// Attach a string [validator](crate::validate): [`validate`](Self::validate) for a text column.
     ///
     /// ```ignore
     /// use relativelylight::validate;
@@ -365,9 +402,8 @@ impl MetaField {
         self
     }
 
-    /// Attach an integer [validator](crate::validate) — sugar over setting [`validate`](Self::validate)
-    /// via [`validate::field::int_field`](crate::validate::field::int_field):
-    /// `model.field("priority").validate_int(validate::int_range(0, 65535))`.
+    /// Attach an integer [validator](crate::validate): [`validate`](Self::validate) for an integer
+    /// column. `model.field("priority").validate_int(validate::int_range(0, 65535))`.
     pub fn validate_int<F>(&mut self, f: F) -> &mut Self
     where
         F: Fn(i64) -> std::result::Result<(), String> + Send + Sync + 'static,
@@ -377,30 +413,29 @@ impl MetaField {
     }
 }
 
-/// A relation of an entity, as the app configures it. **`#[non_exhaustive]`** — reach one through
-/// [`MetaModel::relation`](crate::crud::MetaModel::relation) and assign, as with [`MetaField`].
+/// A relation of an entity, configured through
+/// [`MetaModel::relation`](crate::crud::MetaModel::relation) as a [`MetaField`] is: plain settings are
+/// fields, the rest methods, and what introspection found read-only.
 #[non_exhaustive]
 pub struct MetaRelation {
-    pub name: String,
-    pub target: String, // target table name (the engine maps it to the target's slug)
-    pub cardinality: Cardinality,
-    pub owns_fk: bool,
-    pub fk_column: Option<String>,
+    pub(crate) name: String,
+    /// The target's table name (the engine maps it to the target's slug).
+    pub(crate) target: String,
+    pub(crate) cardinality: Cardinality,
+    pub(crate) owns_fk: bool,
+    pub(crate) fk_column: Option<String>,
     pub read_only: bool,
     pub hidden: bool,
     /// Whether the search box matches this relation's labels (default `true`).
     pub searchable: bool,
     pub label: Option<String>,
     pub description: Option<String>,
-    /// Whether this relation's labels link to their rows, viewed in a dialog — see
-    /// [`links`](MetaRelation::links). `None`: as `Engine::picker_view` says.
-    pub links: Option<bool>,
-    /// Whether this relation's field offers "+ New" — see [`create`](MetaRelation::create).
+    /// `None`: as `Engine::picker_view` says.
+    pub(crate) links: Option<bool>,
     /// `None`: as the target's `MetaModel::picker_create`, else `Engine::picker_create`, says.
-    pub create: Option<bool>,
-    /// How many target rows this relation's input lists — see
-    /// [`picker_threshold`](MetaRelation::picker_threshold). `None`: as `Engine::picker_threshold`.
-    pub picker_threshold: Option<u64>,
+    pub(crate) create: Option<bool>,
+    /// `None`: as `Engine::picker_threshold`.
+    pub(crate) picker_threshold: Option<u64>,
     pub(super) from_col: String,
     pub(super) to_col: String,
     pub(super) is_nm: bool,
@@ -409,6 +444,21 @@ pub struct MetaRelation {
 impl MetaRelation {
     /// A relation with every setting at its default: writable, shown, searchable, owning no FK and
     /// joining on no column — what introspection and [`relate`](super::MetaModel::relate) start from.
+    /// The relation's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The target's table name.
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+
+    /// To-one or to-many.
+    pub fn cardinality(&self) -> Cardinality {
+        self.cardinality
+    }
+
     pub(super) fn base(name: String, target: String, cardinality: Cardinality) -> Self {
         Self {
             name,

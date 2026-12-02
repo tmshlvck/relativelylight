@@ -181,8 +181,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // A normalizer (on_write transform) + a validator on the author: trim the name, require a
     // 2-letter ISO country code.
-    author_mm.field(author::Column::Name.as_str()).on_write =
-        Some(validate::field::str_transform(validate::normalize::trim));
+    author_mm.field(author::Column::Name.as_str()).on_write(validate::field::str_transform(validate::normalize::trim));
     author_mm.field(author::Column::Name.as_str()).validate_str(validate::non_empty);
     author_mm.field(author::Column::Country.as_str()).description =
         Some("ISO 3166-1 alpha-2 country code, e.g. \"US\".".into());

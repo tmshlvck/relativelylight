@@ -284,13 +284,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     post_mm.field(post::Column::Body.as_str()).format_cell(truncate(60));
     post_mm.relation("author").label = Some("Author".into());
     post_mm.relation("tag").label = Some("Tags".into());
-    post_mm.field(post::Column::Title.as_str()).validate = Some(Box::new(|v| {
+    post_mm.field(post::Column::Title.as_str()).validate(|v| {
         if v.as_str().unwrap_or("").trim().is_empty() {
             Err("Title cannot be empty".into())
         } else {
             Ok(())
         }
-    }));
+    });
 
     // One gate for the whole panel: any logged-in user may list/read; only the admin group may write.
     // A shared `Arc` (it implements `Authz`) guards every model; each gate resolves the caller from
