@@ -36,7 +36,7 @@ in the docs: before adding a second way, or a second explanation, find the first
   `blank_is_null`, `required`, `options`, validators and `on_write` on every surface.
 - **The password policy covers typed input only** (not the seeders and break-glass helpers).
   `auth::user::meta_model(&auth)` carries `Auth`'s policy into the panel's password field; an app's
-  own password form must call it too, or that form is the way around it.
+  own password form must call `Auth::check_password`, or that form is the way around it.
 - **Register `auth_*` tables only through their `meta_model()`** (`user`, `group`, `api_key`,
   `passkey`, `lockout::{username,ip}_meta_model`): they hide the secrets, pin owners and keep the
   hook-maintained columns read-only. Never register `auth_totp_recovery` (every row is a credential

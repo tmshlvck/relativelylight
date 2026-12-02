@@ -2029,6 +2029,28 @@ async fn the_password_policy_can_be_loosened_replaced_or_switched_off() {
     }
 }
 
+/// An app's own password form screens with `Auth::check_password`: the setting the module's pages
+/// apply, a custom rule and the username included, so that form is no way around it.
+#[tokio::test]
+async fn an_apps_own_form_screens_with_the_policy_given_to_auth() {
+    let fx = Fx::with(|a| a).await;
+    assert!(fx.auth.check_password(WEAK_PW, "alice").is_err(), "the default policy refuses");
+    assert!(fx.auth.check_password("alice-in-wonderland-1", "alice").is_err(), "the username too");
+    assert!(fx.auth.check_password("a decent passphrase", "alice").is_ok(), "positive control");
+
+    let fx = Fx::with(|a| {
+        a.password_policy(PasswordCheck::new(|pw, _| {
+            if pw.starts_with('x') { Ok(()) } else { Err("must start with x".into()) }
+        }))
+    })
+    .await;
+    assert_eq!(fx.auth.check_password("abc", "alice"), Err("must start with x".into()));
+    assert!(fx.auth.check_password("xyz", "alice").is_ok(), "a custom rule is the one applied");
+
+    let fx = Fx::with(|a| a.password_policy(None)).await;
+    assert!(fx.auth.check_password(WEAK_PW, "alice").is_ok(), "off is off");
+}
+
 #[tokio::test]
 async fn the_password_policy_does_not_govern_the_library_helpers() {
     // `create_user` / `set_password` / `make_admin` are called by the app's own code — a seeder, a

@@ -133,6 +133,9 @@ is easy to miss in a diff.
   `net::{canonical, canonical_net, in_nets}` are crate-private, and the second path
   `auth::api_key::bearer_token` is gone. **Upgrade:** import `auth::bearer_token`
   ([MIGRATION-0.6.md §13](docs/MIGRATION-0.6.md#13-net-keeps-parse_nets-bearer_token-has-one-path)).
+- **`validate::password` is removed; `Auth::check_password(password, username)` screens an app's
+  own password form** with the policy given to `Auth`, a `PasswordCheck` closure included.
+  **Upgrade:** call `auth.check_password` ([MIGRATION-0.6.md §14](docs/MIGRATION-0.6.md#14-validatepassword-is-authcheck_password)).
 
 ### Added
 

@@ -269,7 +269,19 @@ use for `net` is `parse_nets`, to build `Lockout::whitelist`. `auth::api_key::be
 **What can break:** an import of the removed `net` functions (match addresses yourself, or let the
 lockout whitelist do it), or of `auth::api_key::bearer_token` (import `auth::bearer_token`).
 
-## 14. New: labels from other tables, and `Crud::check`
+## 14. `validate::password` is `Auth::check_password`
+
+`validate::password(policy)` turned a `PasswordPolicy` into a field validator. It could not see the
+username, refused a blank value unless wrapped in `optional`, and took the policy a second time,
+missing a rule given to `Auth` as a `PasswordCheck`. It is gone; an app's own form screens a new
+password with the setting `Auth` already holds.
+
+**What can break:** a call to `validate::password`. In a handler, call
+`auth.check_password(&password, &username)`; on a `crud` field of your own,
+`f.validate_str(move |pw| auth.check_password(pw, ""))` (wrapped as before if blank has a meaning).
+The accounts panel needs nothing: `user::meta_model(&auth)` applies it.
+
+## 15. New: labels from other tables, and `Crud::check`
 
 Nothing to change for this one, but it is what 0.6 offers where an app worked around labels before:
 

@@ -1617,9 +1617,16 @@ impl Auth {
     /// It governs **typed input only**: `create_user` / `set_password` / `make_admin` /
     /// `reset_admin_access` are unaffected. The accounts panel's password field carries it through
     /// [`user::meta_model(&auth)`](crate::auth::user::meta_model); an app's own password form must
-    /// call the same, or that form is the way around it.
+    /// call [`check_password`](Auth::check_password), or that form is the way around it.
     pub fn password_policy(self, check: impl Into<PasswordCheck>) -> Self {
         self.with(|i| i.password_check = check.into())
+    }
+
+    /// Screen a typed new `password` for `username` with the [policy](Auth::password_policy) this
+    /// `Auth` applies on its own pages: `Err` carries a message fit to show. For an app's own form
+    /// that sets a password; `Ok` while the policy is off.
+    pub fn check_password(&self, password: &str, username: &str) -> Result<(), String> {
+        self.inner.password_check.error(password, username).map_or(Ok(()), Err)
     }
 
     /// Session cookie name (default `"rl_session"`). Set from a constant or config on startup.

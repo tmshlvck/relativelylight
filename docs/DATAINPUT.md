@@ -71,8 +71,7 @@ address is the network's first.
 
 | Validator | Signature | Semantics |
 |---|---|---|
-| `password` | `fn(PasswordPolicy) -> impl Fn(&str) -> Result<(),String>` | a [`PasswordPolicy`] as a string predicate, for a `crud` password field of your own. **Wrap in `optional`** where blank has a meaning (on `MetaField::password()` it does: no password, or on edit keep the current one). `auth`'s accounts panel needs none of this: `auth::user::meta_model(&auth)` applies `Auth`'s policy. |
-| `PasswordPolicy::check` | `fn(&self, &str, &[&str]) -> Result<(),String>` | the policy itself; the second argument is context words to reject as substrings (`auth` passes the account's username, which a single-field validator can't know). |
+| `PasswordPolicy::check` | `fn(&self, &str, &[&str]) -> Result<(),String>` | the policy itself; the second argument is context words to reject as substrings (`auth` passes the account's username). An app's own password form calls `Auth::check_password` instead, so it applies the setting given to `Auth`. |
 
 `PasswordPolicy` is **length-first with composition rules off**, per NIST SP 800-63B: screen for length
 and against known-bad values, and don't require character-class mixtures — users satisfy `upper + digit +

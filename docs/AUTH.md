@@ -637,9 +637,9 @@ says ([why](AUTH-SECURITY.md#password-policy)).
 
 **One policy, every surface.** `Auth` applies it on its own pages, and the accounts panel's
 `user::meta_model(&auth)` reads it from the same `Auth` for the first password an operator types.
-An app's **own** form that sets a password is a third surface: screen it the same way (with the
-policy you gave `Auth`, or `validate::password(policy)` on a `crud` field), or that form is the way
-around it. `examples/adminpanel` drives the policy from one `PASSWORD_LEVEL` env value, `0`
+An app's **own** form that sets a password is a third surface: screen it with
+`auth.check_password(&new_password, &username)`, which applies the same setting, or that form is
+the way around it. `examples/adminpanel` drives the policy from one `PASSWORD_LEVEL` env value, `0`
 switching it off.
 
 ## 5h. Re-authentication before sensitive changes

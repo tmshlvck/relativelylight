@@ -510,25 +510,6 @@ fn is_patterned(password: &str) -> bool {
     false
 }
 
-/// A [`PasswordPolicy`] as a plain string predicate, for a password column of an app's own table:
-/// `m.field("password_hash").validate_str(validate::password(policy))`. The accounts panel's is set
-/// by `auth::user::meta_model(&auth)`, from the policy given to `Auth`.
-///
-/// The order of the crud pipeline is **coerce → validate → transform**, so this sees the *plaintext*
-/// the form submitted, before [`MetaField::password`](crate::crud::MetaField::password)'s
-/// `on_write` hashes it — no engine change needed.
-///
-/// **Wrap it in [`optional`] if blank has a meaning on that column**, which it does for
-/// `MetaField::password()`: blank on edit means "keep the current password", blank on create means "no
-/// password, login disabled". Without `optional` those become validation errors.
-///
-/// Context words (the account's own username) can't be seen by a single-field validator — that's
-/// cross-field, so it belongs in `validate_row`, or on the `auth` surface, which knows the user and
-/// passes the username to [`PasswordPolicy::check`] itself.
-pub fn password(policy: PasswordPolicy) -> impl Fn(&str) -> Result<(), String> {
-    move |s| policy.check(s, &[])
-}
-
 // ============================== DNS-shaped ==============================
 
 /// One LDH label: `1..=63` chars, ASCII letters/digits/hyphen (plus `_` when `underscore`), no
@@ -790,19 +771,6 @@ mod tests {
         assert!(PasswordPolicy::from_level(3).require_special);
         assert_eq!(PasswordPolicy::from_level(9).min_len, 12, "a typo must not weaken the policy");
         assert!(!PasswordPolicy::from_level(0).require_special);
-    }
-
-    #[test]
-    fn password_predicate_wraps_for_the_crud_path() {
-        let check = password(PasswordPolicy::recommended());
-        assert!(check("a decent passphrase").is_ok());
-        assert!(check("short").is_err());
-        // Blank is a *meaning* on a password column (keep current / no password), so the caller wraps
-        // in `optional` — the predicate itself has no opinion.
-        assert!(check("").is_err(), "the bare predicate rejects blank");
-        let lenient = optional(Box::new(password(PasswordPolicy::recommended())));
-        assert!(lenient("").is_ok(), "wrapped, blank passes through");
-        assert!(lenient("short").is_err(), "but a real value is still checked");
     }
 
     #[test]

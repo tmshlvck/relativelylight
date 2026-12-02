@@ -56,8 +56,8 @@ Go through the list before a deployment goes out ([APP.md §9](APP.md#9-checklis
 
 ## Credentials the app handles itself
 
-- [ ] **The app's own password form applies the policy** given to `Auth` (`user::meta_model(&auth)`
-      on a `crud` field, or `validate::password`), or that form is the way around it
+- [ ] **The app's own password form applies the policy** given to `Auth` (`Auth::check_password`;
+      the accounts panel through `user::meta_model(&auth)`), or that form is the way around it
       ([AUTH.md §5g](AUTH.md#5g-password-strength)).
 - [ ] **A helper of the app's that writes the owner's own password sets `must_change_password` to
       `false`** in the same write; otherwise the row hook flags it as set by someone else
