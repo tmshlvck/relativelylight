@@ -85,12 +85,13 @@
   <script src="{{ crate::auth::pages::passkey_js_url() }}" defer></script>
 {%- endmacro -%}
 
-{#- The cards of the profile and manager pages. They flow down columns (two on a wide screen, one on
-    a phone), each column stacking its cards with no gaps, so a card that grows — a passkey added —
-    pushes only what is below it. CSS columns, not a grid of rows: a row is as tall as its tallest
-    card, which leaves a hole beside it. -#}
-{%- macro cards_start() %}<style>.rl-cards{column-gap:1rem}@media (min-width:992px){.rl-cards{column-count:2}}
-.rl-cards>.rl-card{break-inside:avoid;margin-bottom:1rem}</style><div class="rl-cards">{%- endmacro -%}
+{#- The cards of the profile and manager pages: a grid filled row by row (two columns on a wide
+    screen, one on a phone), so a card's place depends only on the cards before it, never on their
+    heights. CSS columns would close the gaps, but they rebalance whenever a card grows or shrinks
+    (a confirmation, a new key), and the cards jump between columns. `minmax(0, 1fr)` keeps a long
+    token (an API key) from widening its column. -#}
+{%- macro cards_start() %}<style>.rl-cards{display:grid;gap:1rem;align-items:start}
+@media (min-width:992px){.rl-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}</style><div class="rl-cards">{%- endmacro -%}
 {%- macro cards_end() %}</div>{%- endmacro -%}
 
 {#- One card. -#}

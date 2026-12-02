@@ -497,7 +497,8 @@ fn login_shell(form: &str, req: &Parts) -> String {
 // identity and the request, so the navbar shows their username (and Log out) and their timezone just
 // like the admin page — on /profile, /profile/totp and a manager's /profile/{id} alike.
 fn profile_shell(fragment: &str, who: &Identity, req: &Parts) -> String {
-    // The fragment is a grid of cards (two columns on a wide screen): a wide column, no card around it.
+    // The fragment lays out its own grid of cards (two columns on a wide screen): a plain wide block,
+    // no card, grid or columns around it.
     let body = format!(
         r#"<div class="mx-auto" style="max-width:72rem">{fragment}</div>"#
     );

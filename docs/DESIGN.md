@@ -294,9 +294,11 @@ Usage lives in the guides; open work is in [TODO.md](TODO.md).
   The row hook sets the flag whenever someone other than the owner writes a password, so no path
   has to remember. A change due is a notice, not a lock; a maximum age is off by default (NIST SP
   800-63B advises against rotation).
-- **The profile is cards in columns, not tabs.** Tabs would need a `?tab=` on every form's answer or
-  a script, and a message could land on a tab nobody is looking at. Columns, not rows: a card that
-  grows pushes only the cards under it. **One message at the top** answers whatever was just done,
+- **The profile is a grid of cards, not tabs.** Tabs would need a `?tab=` on every form's answer or
+  a script, and a message could land on a tab nobody is looking at. A grid filled row by row, not
+  CSS columns: columns leave no gaps, but they rebalance whenever a card changes height (a
+  confirmation, a new key), so cards jump between columns from one answer to the next. In the grid
+  a card's place depends only on the cards before it; the price is a gap under a short card. **One message at the top** answers whatever was just done,
   an app's card included (`Auth::profile_reply`).
 - **Re-authentication is per request, not a window.** The proof travels with the sensitive form
   itself: a password, a TOTP code, or a passkey assertion over a challenge rendered into that form.

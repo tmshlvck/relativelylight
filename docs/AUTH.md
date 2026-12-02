@@ -195,20 +195,22 @@ factor (§5h). Managing someone else needs membership in a **profile-manager gro
 library renders the fragment and your `Auth::profile_shell` wraps it, handed the `Identity` and the
 request's `http::request::Parts` for your chrome.
 
-**The profile page is cards in columns**, one on a phone and two on a wide screen
-([why](DESIGN.md#auth)):
+**The profile page is a grid of cards**, one column on a phone and two on a wide screen, filled row
+by row in this order, so a card keeps its place as the page answers ([why](DESIGN.md#auth)):
 - the password (or, for an SSO account, the provider);
 - passkeys (§5l) and two-factor;
 - recovery codes, when 2FA is on;
 - other sessions, and API keys (§5k).
 
 One message, at the top, answers whatever was just done. Your `profile_shell` gives it a wide
-column, not a narrow card of its own.
+column, not a narrow card of its own, and nothing that lays it out again: the fragment carries its
+grid, so put it in a plain block, not inside your own grid, flex row or CSS columns.
 
 **Your own cards — `Auth::profile_extra`.** "My account" is rarely only sign-in: an app wants
 preferences, a webhook secret, a data export, a list of the user's own things. The hook returns your
 cards, drawn with `auth::profile_card(title, body)` so they look like the library's, and they follow
-its own on the caller's own `/profile`. A manager's `/profile/{id}` doesn't get them — resetting
+its own on the caller's own `/profile`. Return the same cards in the same order on every answer,
+showing a state inside a card rather than leaving the card out, and the cards after it don't move. A manager's `/profile/{id}` doesn't get them — resetting
 someone's password is no licence to touch their settings — and neither does a restricted session
 (§5m):
 

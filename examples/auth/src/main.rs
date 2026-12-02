@@ -788,8 +788,9 @@ fn wide_page(title: &str, who: &Identity, body: &str, headers: &HeaderMap) -> St
     shell(title, Some(who), body, headers)
 }
 
-/// The library's profile fragment in our shell, with the signed-in navbar. The fragment is a grid of
-/// cards (two columns on a wide screen), so it gets a wide column, not a card of its own.
+/// The library's profile fragment in our shell, with the signed-in navbar. The fragment lays out its
+/// own grid of cards (two columns on a wide screen), so it gets a plain wide block: no card, grid or
+/// columns of ours around it.
 fn profile_page(fragment: &str, who: &Identity, headers: &HeaderMap) -> String {
     shell("Profile", Some(who), &format!(r#"<div class="mx-auto" style="max-width:72rem">{fragment}</div>"#), headers)
 }

@@ -178,6 +178,11 @@ is easy to miss in a diff.
 
 ### Fixed
 
+- **Profile cards keep their place.** The profile and manager pages laid their cards out in CSS
+  columns, which rebalance when a card changes height: confirming with a provider or creating an API
+  key moved cards from one column to the other. They are a grid filled row by row now, so a card's
+  place depends only on the cards before it. Nothing to change in an app, unless its shell lays the
+  fragment out again ([AUTH.md §5](docs/AUTH.md#5-authn--users-sessions-login-passwords)).
 - **A refused new password no longer spends the confirmation.** `POST /profile` and a manager's
   reset at `/profile/{id}` check the new password (the pair, then the policy) before the
   re-authentication, so a TOTP code, passkey or provider confirmation still works for the corrected
