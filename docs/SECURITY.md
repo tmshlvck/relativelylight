@@ -35,6 +35,9 @@ Go through the list before a deployment goes out ([APP.md §9](APP.md#9-checklis
 - [ ] **An API key never opens a page.** Only the machine endpoints that take a key call
       `Auth::identify_key`; a gate or page that accepted one would let a credential that skips 2FA
       into the UI ([AUTH.md §5k](AUTH.md#5k-api-keys)).
+- [ ] **A profile-manager group is trusted as an admin.** Its members can reset anyone's password,
+      an administrator's included, so `Auth::profile_managers` names only groups whose members you
+      would make admins ([AUTH.md §5](AUTH.md#5-authn--users-sessions-login-passwords)).
 - [ ] **A restricted session reaches nothing new.** Below `Auth::min_level`, `identify` returns
       `None`; a section, action or key minting of the app's that bypassed `identify` would carry the
       account past the policy ([AUTH.md §5m](AUTH.md#5m-the-sign-in-policy-and-password-change-required)).

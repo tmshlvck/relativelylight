@@ -65,3 +65,36 @@ m.create_index(
 ```
 
 These are the statements `auth::upgrade` returned, unchanged.
+
+## 3. HTTP authentication and CSRF
+
+`Basic`, `Digest`, `Negotiate` and `NTLM` credentials in `Authorization` no longer exempt a request
+from the CSRF check ([AUTH.md §7](AUTH.md#7-csrf-double-submit-token)): a browser sends them by
+itself, to cross-site posts too. `Bearer` and other schemes still exempt it.
+
+**What can break:** a script posting to a guarded route (`csrf::enforce`, a crud write, an upload)
+with only HTTP `Basic` credentials, typically through a proxy that asks for them, now gets `403`.
+Send the `X-CSRF-Token` header with the token from the cookie, or authenticate with a `Bearer` key.
+
+## 4. An upload's token comes first
+
+`Upload::csrf` refuses a field that arrives before the `_csrf` token, and a body that ends without
+one ([FILES.md](FILES.md)). `UploadForm` already renders the token first.
+
+**What can break:** a hand-written multipart form that puts `_csrf` after its other fields. Move the
+hidden input to the top of the form.
+
+## 5. An import that may only create can't update
+
+On a table built with `.edit(false)`, or under a gate that refuses `Update`, a CSV row carrying the
+primary key is rejected ([CRUD.md → CSV import/export](CRUD.md#csv-importexport)).
+
+**What can break:** an operator re-importing an export (which carries the keys) into such a table.
+Drop the key column to add the rows as new ones.
+
+## 6. An unverified SSO email is refused
+
+With `SsoProvider::username_claim("email")`, a token whose `email_verified` is `false` is refused
+([AUTH-SECURITY.md → SSO](AUTH-SECURITY.md#sso)). **What can break:** sign-in for users of a provider
+that doesn't verify addresses (Keycloak with "verify email" off). Turn verification on, or key
+accounts on a claim users can't set.

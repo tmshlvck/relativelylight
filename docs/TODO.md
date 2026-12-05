@@ -43,6 +43,27 @@ Open work, highest impact first, and the only place for it. `- [ ]` is work to d
   - an AAGUID allowlist at any class: today `attestation_ca(pem, aaguid, …)` pins models only under
     `Class::Attested`, so a synced or device-bound passkey can't be limited to (or barred from)
     particular authenticator models.
+- [ ] **Security review leftovers (0.7 review).** Each needs a design decision or a schema change:
+  - **A manager over an administrator.** A profile manager can reset any account, an admin's
+    included (documented in SECURITY.md). A narrower group (a helpdesk) wants a rule such as "not an
+    account in a group you aren't in", or a set of protected groups.
+  - **Bind an SSO account to the provider's `sub`**, not only to the username claim, which some
+    providers let a user or tenant admin change (Entra's `email` / `preferred_username`). Needs a
+    column, set at first link and checked after.
+  - **Store sessions by the token's SHA-256**, as API keys and recovery codes are, so a database
+    read yields no live session. Changes the row id; every open session ends at the upgrade.
+  - **argon2 off the async workers** (`spawn_blocking`): login traffic on known names can occupy
+    every runtime thread.
+  - **CSV export and spreadsheet formulas**: a cell starting `=`, `+`, `-` or `@` runs when an
+    operator opens the file in a spreadsheet. Prefixing `'` breaks lossless re-import, so an
+    option, or a documented decision.
+  - **Passkey sign-in challenges** can be created without limit by an anonymous client; only
+    `prune` removes them. A per-address cap, or counting them on the address bucket.
+  - **SQLite's `lower()` folds ASCII only**, so the SSO case-insensitive match misses a
+    non-ASCII username differing in case (a second account, or a refusal; not a takeover).
+  - **An import's audit event** names `Create` even when its rows updated some.
+  - **`files::to_response`** sets no `Cache-Control`; a private file behind a gate may be kept by
+    a shared cache unless the app adds `private, no-store`.
 - [ ] **Notifications** (discuss and design first, no implementation yet). Should `auth`, and the
   crate in general, have a way to hand the app pending messages for a user? The app would render
   them, e.g. a bell in the navbar. The first uses: the password-change notice

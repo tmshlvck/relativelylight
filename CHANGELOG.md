@@ -32,6 +32,61 @@ is easy to miss in a diff.
   the `upgrade::*` calls with the statements themselves, or drop them if every database is past 0.5
   ([MIGRATION-0.7.md §2](docs/MIGRATION-0.7.md#2-authupgrade-is-removed)).
 
+- **HTTP authentication no longer exempts a request from CSRF**
+  ([AUTH.md §7](docs/AUTH.md#7-csrf-double-submit-token)). `Csrf::verify` (and so `csrf::enforce`,
+  the crud writes and `Upload::csrf`) exempted any request with an `Authorization` header. A browser
+  sends `Basic`, `Digest`, `Negotiate` and `NTLM` credentials by itself, cross-site form posts
+  included, so behind a proxy asking for them every write went unchecked. Those schemes now exempt
+  nothing; `Bearer` and any other scheme still do. **Upgrade:** a script posting to a CSRF-guarded
+  route with only HTTP `Basic` credentials sends the token, or a `Bearer` key
+  ([MIGRATION-0.7.md §3](docs/MIGRATION-0.7.md#3-http-authentication-and-csrf)).
+- **`Upload::csrf` wants the token before any part**, field or file, and refuses a body that ends
+  without one ([FILES.md](docs/FILES.md)). It used to check only before the first file, so a post
+  with fields and no file went through unchecked. **Upgrade:** a hand-written upload form renders
+  the hidden `_csrf` input first, as `UploadForm` does
+  ([MIGRATION-0.7.md §4](docs/MIGRATION-0.7.md#4-an-uploads-token-comes-first)).
+- **An imported CSV row naming a key needs the table's edit and the gate's `Update`**
+  ([CRUD.md → CSV import/export](docs/CRUD.md#csv-importexport)). An import is authorized as a
+  `Create`, yet such a row updates that row: a gate denying `Update`, or `Table::edit(false)`, could
+  be got round by importing. The row is now rejected like a bad cell. **Upgrade:** none for a table
+  that may edit; on one that may only add rows, an import drops its key column
+  ([MIGRATION-0.7.md §5](docs/MIGRATION-0.7.md#5-an-import-that-may-only-create-cant-update)).
+- **With `username_claim("email")`, an SSO token whose `email_verified` is `false` is refused**
+  ([AUTH-SECURITY.md → SSO](docs/AUTH-SECURITY.md#sso)): the address is the account's key, and an
+  unverified one is anyone's to type. A provider that sends no `email_verified` is unaffected.
+  **Upgrade:** have the provider verify addresses, or key accounts on a claim users can't set
+  ([MIGRATION-0.7.md §6](docs/MIGRATION-0.7.md#6-an-unverified-sso-email-is-refused)).
+
+### Security
+
+- **A password step no longer clears the account's lockout count before the second factor.**
+  Re-entering a known password between rounds of guesses reset the count, so the TOTP code could be
+  guessed at without limit; the count is cleared when the sign-in completes.
+- **Failures are counted atomically** ([AUTH.md §5e](docs/AUTH.md#5e-lockout-the-brute-force-brake)).
+  The count was read, incremented and written back, so a burst of parallel guesses counted as one
+  (20 concurrent failures recorded 1).
+- **A TOTP code is spent atomically**: two requests carrying the same code at once both got in.
+- **The manager routes compare the account, not the URL's text**: `/profile/01` or `/profile/+1`
+  reached a manager's own account through the manager pages, which ask no current password and let
+  2FA be turned off with a password.
+- **The client address reads the last `X-Forwarded-For` line**
+  ([AUTH.md §4](docs/AUTH.md#4-middleware-the-module-provides)). HAProxy adds a line of its own
+  after the caller's, so the caller chose its own address. A proxy setting only `X-Real-IP` must
+  strip the caller's `X-Forwarded-For` (now documented).
+- **An SSO "confirm it's you" can't be started by another site**: under `Auth::same_site_lax` the
+  session cookie comes with another site's link, which could leave a confirmation on a stolen
+  session. A navigation whose `Sec-Fetch-Site` isn't this origin is refused. Its `back` page may
+  hold no backslash or control character (`/\t/evil.example` reached `//evil.example`).
+- **Closing an account ends its sessions** (the `auth_user` row hook, on a write setting
+  `is_active = false`), so re-opening it doesn't revive an intruder's session; `reset_admin_access`
+  ends them too.
+- **The second sign-in step honours the idle clock and refuses a closed account**, and a password
+  change keeps the session's passkey class with its method.
+- **A refused login always costs one argon2 verification**: an unknown, closed, SSO or passwordless
+  account answered faster, telling which accounts take a password.
+- **The auth pages are `Cache-Control: no-store`**: some show a secret once (recovery codes, a new API
+  key, a TOTP secret being enrolled).
+
 ### Changed
 
 - **Password managers are told whose password and code a form takes**

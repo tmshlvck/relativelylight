@@ -193,7 +193,10 @@ password, passkeys, 2FA, recovery codes, sessions, API keys) and a manager's **c
 `GET /profile/{id}`: reset another user's password without theirs (which signs them out
 everywhere, §5f), disable their 2FA, remove their passkeys, each confirmed with the manager's own
 factor (§5h). Managing someone else needs membership in a **profile-manager group**,
-`Auth::profile_managers([..])`, default `["admin"]`; `Auth::can_manage_others(&who)` answers it. `/profile/{self}` redirects to `/profile`. The
+`Auth::profile_managers([..])`, default `["admin"]`; `Auth::can_manage_others(&who)` answers it. A
+manager can act on **any** account, an administrator's included, so a manager group is as powerful as
+the admin group: whoever can reset an admin's password can sign in as them. `/profile/{self}` (in
+any spelling of the id) redirects to `/profile`. The
 library renders the fragment and your `Auth::profile_shell` wraps it, handed the `Identity` and the
 request's `http::request::Parts` for your chrome.
 
