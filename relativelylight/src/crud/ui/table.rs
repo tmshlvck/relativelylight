@@ -1173,7 +1173,8 @@ impl<'a> Table<'a> {
             if is_filterable(cols, name) {
                 out.push(f.clone());
             } else if !f.shared {
-                return Err(misconfigured(&self.slug, format!("cannot filter by '{name}': no such column or relation")));
+                let why = format!("cannot filter by '{name}': no such column or relation");
+                return Err(misconfigured(&self.slug, why));
             }
         }
         Ok(out)

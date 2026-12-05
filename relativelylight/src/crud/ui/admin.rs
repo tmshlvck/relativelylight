@@ -219,8 +219,8 @@ impl<'a> Admin<'a> {
     /// for (most of them, usually) without complaining.
     fn with_shared(&self, table: &Table<'a>) -> Table<'a> {
         let mut table = table.clone();
-        let shared = self.filters.iter().map(|name| FilterSpec { name: name.clone(), fixed: None, shared: true });
-        table.filters.extend(shared);
+        let shared = |name: &String| FilterSpec { name: name.clone(), fixed: None, shared: true };
+        table.filters.extend(self.filters.iter().map(shared));
         table
     }
 

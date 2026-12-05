@@ -18,17 +18,25 @@
 //! assert!(validate::int_range(0, 65535)(70000).is_err());
 //! ```
 
+/// `Ok` when `ok`, else the error `message` builds — the shape of every predicate here.
+fn ensure(ok: bool, message: impl FnOnce() -> String) -> Result<(), String> {
+    if ok {
+        Ok(())
+    } else {
+        Err(message())
+    }
+}
+
+/// Whether `s` parses as a `T`; the error names `what` it isn't.
+fn parses<T: std::str::FromStr>(s: &str, what: &str) -> Result<(), String> {
+    ensure(s.parse::<T>().is_ok(), || format!("not a valid {what}"))
+}
+
 // ============================== Numbers ==============================
 
 /// Inclusive integer range `[min, max]`.
 pub fn int_range(min: i64, max: i64) -> impl Fn(i64) -> Result<(), String> {
-    move |v| {
-        if v < min || v > max {
-            Err(format!("must be between {min} and {max}"))
-        } else {
-            Ok(())
-        }
-    }
+    move |v| ensure((min..=max).contains(&v), || format!("must be between {min} and {max}"))
 }
 
 /// `[min, i64::MAX]` — a lower bound only.
@@ -43,11 +51,7 @@ pub fn int_max(max: i64) -> impl Fn(i64) -> Result<(), String> {
 
 /// A usable TCP/UDP port: `1..=65535` (0 is never a service port).
 pub fn port(v: i64) -> Result<(), String> {
-    if (1..=65535).contains(&v) {
-        Ok(())
-    } else {
-        Err("must be a port number between 1 and 65535".into())
-    }
+    ensure((1..=65535).contains(&v), || "must be a port number between 1 and 65535".into())
 }
 
 /// Inclusive float range `[min, max]`; rejects `NaN`.
@@ -68,23 +72,17 @@ pub fn float_range(min: f64, max: f64) -> impl Fn(f64) -> Result<(), String> {
 
 /// A dotted-quad IPv4 address.
 pub fn ipv4(s: &str) -> Result<(), String> {
-    s.parse::<std::net::Ipv4Addr>()
-        .map(|_| ())
-        .map_err(|_| "not a valid IPv4 address".into())
+    parses::<std::net::Ipv4Addr>(s, "IPv4 address")
 }
 
 /// An IPv6 address (compressed / v4-mapped forms accepted).
 pub fn ipv6(s: &str) -> Result<(), String> {
-    s.parse::<std::net::Ipv6Addr>()
-        .map(|_| ())
-        .map_err(|_| "not a valid IPv6 address".into())
+    parses::<std::net::Ipv6Addr>(s, "IPv6 address")
 }
 
 /// An IP address of either family.
 pub fn ip(s: &str) -> Result<(), String> {
-    s.parse::<std::net::IpAddr>()
-        .map(|_| ())
-        .map_err(|_| "not a valid IP address".into())
+    parses::<std::net::IpAddr>(s, "IP address")
 }
 
 fn split_prefix(s: &str) -> Option<(&str, u8)> {
@@ -119,22 +117,14 @@ pub fn ip_network(s: &str) -> Result<(), String> {
 
 /// Reject empty and whitespace-only strings.
 pub fn non_empty(s: &str) -> Result<(), String> {
-    if s.trim().is_empty() {
-        Err("must not be empty".into())
-    } else {
-        Ok(())
-    }
+    ensure(!s.trim().is_empty(), || "must not be empty".into())
 }
 
 /// Length in **Unicode scalar values** (what a user sees), inclusive `[min, max]`.
 pub fn length(min: usize, max: usize) -> impl Fn(&str) -> Result<(), String> {
     move |s| {
         let n = s.chars().count();
-        if n < min || n > max {
-            Err(format!("length must be between {min} and {max} characters"))
-        } else {
-            Ok(())
-        }
+        ensure((min..=max).contains(&n), || format!("length must be between {min} and {max} characters"))
     }
 }
 
@@ -143,53 +133,40 @@ pub fn length(min: usize, max: usize) -> impl Fn(&str) -> Result<(), String> {
 pub fn length_bytes(min: usize, max: usize) -> impl Fn(&str) -> Result<(), String> {
     move |s| {
         let n = s.len();
-        if n < min || n > max {
-            Err(format!("length must be between {min} and {max} bytes"))
-        } else {
-            Ok(())
-        }
+        ensure((min..=max).contains(&n), || format!("length must be between {min} and {max} bytes"))
     }
 }
 
 /// Membership in a fixed set (case-sensitive).
 pub fn one_of(allowed: &'static [&'static str]) -> impl Fn(&str) -> Result<(), String> {
-    move |s| {
-        if allowed.contains(&s) {
-            Ok(())
-        } else {
-            Err(format!("must be one of: {}", allowed.join(", ")))
-        }
-    }
+    move |s| ensure(allowed.contains(&s), || format!("must be one of: {}", allowed.join(", ")))
 }
 
 /// Membership in a fixed set, ASCII-case-insensitive (e.g. CAA `tag`: `issue`/`issuewild`/`iodef`).
 pub fn one_of_ci(allowed: &'static [&'static str]) -> impl Fn(&str) -> Result<(), String> {
     move |s| {
-        if allowed.iter().any(|a| a.eq_ignore_ascii_case(s)) {
-            Ok(())
-        } else {
-            Err(format!("must be one of: {}", allowed.join(", ")))
-        }
+        let ok = allowed.iter().any(|a| a.eq_ignore_ascii_case(s));
+        ensure(ok, || format!("must be one of: {}", allowed.join(", ")))
     }
+}
+
+/// Whether every byte of `s` is a hex digit.
+fn all_hex(s: &str) -> bool {
+    s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// A hex string: `[0-9a-fA-F]`, non-empty, even number of digits.
 pub fn hex(s: &str) -> Result<(), String> {
-    if !s.is_empty() && s.len().is_multiple_of(2) && s.bytes().all(|b| b.is_ascii_hexdigit()) {
-        Ok(())
-    } else {
-        Err("not a valid hex string (an even number of hex digits)".into())
-    }
+    ensure(!s.is_empty() && s.len().is_multiple_of(2) && all_hex(s), || {
+        "not a valid hex string (an even number of hex digits)".into()
+    })
 }
 
 /// A hex string of exactly `bytes` bytes (i.e. `2 * bytes` hex digits) — e.g. a DS digest.
 pub fn hex_len(bytes: usize) -> impl Fn(&str) -> Result<(), String> {
     move |s| {
-        if s.len() == bytes * 2 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
-            Ok(())
-        } else {
-            Err(format!("must be {bytes} bytes ({} hex digits)", bytes * 2))
-        }
+        let digits = bytes * 2;
+        ensure(s.len() == digits && all_hex(s), || format!("must be {bytes} bytes ({digits} hex digits)"))
     }
 }
 
@@ -197,16 +174,8 @@ pub fn hex_len(bytes: usize) -> impl Fn(&str) -> Result<(), String> {
 pub fn uuid(s: &str) -> Result<(), String> {
     let groups = [8usize, 4, 4, 4, 12];
     let parts: Vec<&str> = s.split('-').collect();
-    let ok = parts.len() == groups.len()
-        && parts
-            .iter()
-            .zip(groups)
-            .all(|(p, n)| p.len() == n && p.bytes().all(|b| b.is_ascii_hexdigit()));
-    if ok {
-        Ok(())
-    } else {
-        Err("not a valid UUID".into())
-    }
+    let ok = parts.len() == groups.len() && parts.iter().zip(groups).all(|(p, n)| p.len() == n && all_hex(p));
+    ensure(ok, || "not a valid UUID".into())
 }
 
 /// A pragmatic email check: exactly one `@`, non-empty local part, and a hostname-shaped domain with
@@ -247,11 +216,7 @@ pub fn url_scheme(schemes: &'static [&'static str]) -> impl Fn(&str) -> Result<(
         let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
         let hostport = authority.rsplit('@').next().unwrap_or("");
         let host = hostport.rsplit_once(':').map(|(h, _)| h).unwrap_or(hostport);
-        if host.is_empty() {
-            Err("URL is missing a host".into())
-        } else {
-            Ok(())
-        }
+        ensure(!host.is_empty(), || "URL is missing a host".into())
     }
 }
 
@@ -533,15 +498,8 @@ fn valid_label(l: &str, underscore: bool) -> bool {
 
 /// A relative hostname: one or more strict LDH labels, total ≤ 253 chars, **no** trailing dot.
 pub fn hostname(s: &str) -> Result<(), String> {
-    let bad = || Err("not a valid hostname".to_string());
-    if s.is_empty() || s.len() > 253 || s.ends_with('.') {
-        return bad();
-    }
-    if s.split('.').all(|l| valid_label(l, false)) {
-        Ok(())
-    } else {
-        bad()
-    }
+    let shaped = !s.is_empty() && s.len() <= 253 && !s.ends_with('.');
+    ensure(shaped && s.split('.').all(|l| valid_label(l, false)), || "not a valid hostname".into())
 }
 
 /// A fully-qualified (absolute) domain name: [`hostname`] rules **plus** a required trailing dot —
@@ -560,20 +518,11 @@ pub fn fqdn(s: &str) -> Result<(), String> {
 /// `_acme-challenge`), an optional leading `*` wildcard label, and an optional trailing dot. Use for
 /// owner/label fields; use [`hostname`]/[`fqdn`] for rdata targets.
 pub fn dns_name(s: &str) -> Result<(), String> {
-    let bad = || Err("not a valid DNS name".to_string());
     let s = s.strip_suffix('.').unwrap_or(s);
-    if s.is_empty() || s.len() > 253 {
-        return bad();
-    }
-    for (i, label) in s.split('.').enumerate() {
-        if i == 0 && label == "*" {
-            continue; // wildcard
-        }
-        if !valid_label(label, true) {
-            return bad();
-        }
-    }
-    Ok(())
+    // A leading `*` label is the wildcard.
+    let labels_ok =
+        s.split('.').enumerate().all(|(i, label)| (i == 0 && label == "*") || valid_label(label, true));
+    ensure(!s.is_empty() && s.len() <= 253 && labels_ok, || "not a valid DNS name".into())
 }
 
 // ============================== Regex and base64 ==============================
@@ -582,31 +531,20 @@ pub fn dns_name(s: &str) -> Result<(), String> {
 /// pattern (it is developer input, not user input). The escape hatch for anything not covered above.
 pub fn regex_match(pattern: &str) -> impl Fn(&str) -> Result<(), String> {
     let re = regex::Regex::new(pattern).expect("validate::regex_match: invalid regex pattern");
-    move |s| {
-        if re.is_match(s) {
-            Ok(())
-        } else {
-            Err("invalid format".into())
-        }
-    }
+    move |s| ensure(re.is_match(s), || "invalid format".into())
 }
 
 /// Standard-alphabet base64 with valid padding (e.g. a DNSKEY public key).
 pub fn base64(s: &str) -> Result<(), String> {
     use ::base64::Engine;
-    ::base64::engine::general_purpose::STANDARD
-        .decode(s)
-        .map(|_| ())
-        .map_err(|_| "not valid base64".into())
+    ensure(::base64::engine::general_purpose::STANDARD.decode(s).is_ok(), || "not valid base64".into())
 }
 
 /// URL-safe-alphabet base64 with valid padding.
 pub fn base64_url(s: &str) -> Result<(), String> {
     use ::base64::Engine;
-    ::base64::engine::general_purpose::URL_SAFE
-        .decode(s)
-        .map(|_| ())
-        .map_err(|_| "not valid base64 (url-safe)".into())
+    let ok = ::base64::engine::general_purpose::URL_SAFE.decode(s).is_ok();
+    ensure(ok, || "not valid base64 (url-safe)".into())
 }
 
 // ============================== Combinators ==============================
