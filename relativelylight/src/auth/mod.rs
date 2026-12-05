@@ -558,7 +558,7 @@ pub async fn make_admin(
 
 /// **Break-glass recovery**, for an operator-invoked CLI flag, never on every start: create the user
 /// if missing, set the password, set `is_active`, **clear TOTP** (secrets, replay guard and recovery
-/// codes) and ensure membership of `admin_group`. Refuses an SSO account (`Err`). The seeder is
+/// codes), **end every session** of the account and ensure membership of `admin_group`. Refuses an SSO account (`Err`). The seeder is
 /// [`make_admin`]; what each helper touches: AUTH.md §5, *Admin helpers*.
 pub async fn reset_admin_access(
     db: &DatabaseConnection,
@@ -575,11 +575,14 @@ pub async fn reset_admin_access(
                      deliberately first"
                 )));
             }
+            let id = existing.id;
             let mut am = existing.into_active_model();
             am.password_hash = Set(hash_password(password));
             am.must_change_password = Set(false);
             am.is_active = Set(true);
             write_without_totp(db, am).await?;
+            // Whoever needed locking out may hold a session: the account is being taken back.
+            session::Entity::delete_many().filter(session::Column::UserId.eq(id)).exec(db).await?;
         }
         None => create_user(db, username, password).await?,
     }
@@ -888,12 +891,13 @@ impl Inner {
         // may have filled in for whoever is sitting there.
         if !proof.totp_code.trim().is_empty() {
             if let Some(secret) = user.totp_key() {
-                return match totp::verify_step(secret, &proof.totp_code) {
-                    Some(step) if user.totp_step_ok(step) => {
-                        stamp_login(&self.db, user.id, Some(step)).await; // spend it
-                        Ok(())
-                    }
-                    _ => Err("That code is not valid. Enter the current code from your authenticator app.".into()),
+                let spent = match totp::verify_step(secret, &proof.totp_code) {
+                    Some(step) => spend_totp_step(&self.db, user.id, step).await,
+                    None => false,
+                };
+                return match spent {
+                    true => Ok(()),
+                    false => Err("That code is not valid. Enter the current code from your authenticator app.".into()),
                 };
             }
             return Err("This account has no authenticator app. Confirm another way.".into());
@@ -1335,7 +1339,7 @@ async fn open_login(
         "/login/totp".to_string()
     } else {
         // The TOTP path completes on confirm, with the step it spent.
-        complete_login(inner, user, method, None, headers, client_ip).await;
+        complete_login(inner, user, method, headers, client_ip).await;
         inner.landing(user, method, class).to_string()
     };
     Some((token, to))
@@ -1348,11 +1352,10 @@ async fn complete_login(
     inner: &Inner,
     user: &user::Model,
     method: session::Method,
-    totp_step: Option<i64>,
     headers: &HeaderMap,
     client_ip: std::net::IpAddr,
 ) {
-    stamp_login(&inner.db, user.id, totp_step).await;
+    stamp_login(&inner.db, user.id).await;
     inner
         .notify(
             "auth-login",
@@ -1366,18 +1369,31 @@ async fn complete_login(
         .await;
 }
 
-/// Stamp `last_login_at` (UTC Unix seconds), and — when the login went through the second factor — the
-/// TOTP step it spent, so the same code can't be replayed. One set-based statement for both: it doesn't
-/// bump `updated_at` (a login isn't a content change) or re-run the row hook, and the replay guard lives
-/// on `auth_user` precisely so that recording it costs no extra round-trip, and so that [`clear_totp`]
-/// can reset it in the same write that removes the secret.
-async fn stamp_login(db: &DatabaseConnection, user_id: i32, totp_step: Option<i64>) {
-    let mut q = user::Entity::update_many()
-        .col_expr(user::Column::LastLoginAt, Expr::value(now_secs()));
-    if let Some(step) = totp_step {
-        q = q.col_expr(user::Column::TotpLastStep, Expr::value(step));
-    }
-    let _ = q.filter(user::Column::Id.eq(user_id)).exec(db).await;
+/// Stamp `last_login_at` (UTC Unix seconds). A set-based statement: it doesn't bump `updated_at` (a
+/// login isn't a content change) or re-run the row hook.
+async fn stamp_login(db: &DatabaseConnection, user_id: i32) {
+    let _ = user::Entity::update_many()
+        .col_expr(user::Column::LastLoginAt, Expr::value(now_secs()))
+        .filter(user::Column::Id.eq(user_id))
+        .exec(db)
+        .await;
+}
+
+/// Spend TOTP `step` for `user_id`: `true` only if it is later than every step spent before, and this
+/// call is the one that recorded it. One conditional `UPDATE`, so two requests carrying the same code
+/// can't both pass (a check on the loaded row, then a write, would let them), and the ceiling never
+/// moves backwards. The guard lives on `auth_user`, so [`clear_totp`] resets it in the same write
+/// that removes the secret.
+async fn spend_totp_step(db: &DatabaseConnection, user_id: i32, step: i64) -> bool {
+    use sea_orm::sea_query::ExprTrait;
+    use user::Column as C;
+    user::Entity::update_many()
+        .col_expr(C::TotpLastStep, Expr::value(step))
+        .filter(C::Id.eq(user_id))
+        .filter(C::TotpLastStep.is_null().or(C::TotpLastStep.lt(step)))
+        .exec(db)
+        .await
+        .is_ok_and(|r| r.rows_affected == 1)
 }
 
 /// Wires authn into an app: login/logout routes ([`routes`](Auth::routes)) and on-demand session
@@ -1959,11 +1975,18 @@ async fn verify_credentials(
     username: &str,
     password: &str,
 ) -> Result<Option<user::Model>, DbErr> {
-    let Some(user) = user_by_name(&inner.db, username).await? else {
-        return Ok(None);
-    };
-    Ok((user.is_active && !user.is_sso() && verify_password(&user.password_hash, password))
-        .then_some(user))
+    // Every refusal costs one argon2 verification, as a wrong password does: an unknown name, a closed
+    // account, an SSO or a passwordless one answering faster would tell a caller which accounts exist
+    // and sign in here with a password.
+    static DUMMY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| hash_password("rl-dummy"));
+    let user = user_by_name(&inner.db, username).await?;
+    match user.filter(|u| u.is_active && u.password_is_factor()) {
+        Some(user) => Ok(verify_password(&user.password_hash, password).then_some(user)),
+        None => {
+            verify_password(&DUMMY, password);
+            Ok(None)
+        }
+    }
 }
 
 /// Create a session row and return its token. `awaiting_totp` marks it half-authenticated (password
@@ -2001,10 +2024,16 @@ async fn create_session(
 /// session untouched; deleting every session including the caller's own would sign them out of the page
 /// they are reading. So: mint one, drop the rest.
 ///
-/// The new session keeps the method the caller's own session was authenticated with (`method`): a
-/// password change proves the password again, not the second factor.
-async fn resession(inner: &Inner, user_id: i32, method: session::Method) -> Option<String> {
-    let token = create_session(inner, user_id, false, method, None).await.ok()?;
+/// The new session keeps the method the caller's own session was authenticated with (`method`), and
+/// the class of the passkey involved (`class`): a password change proves the password again, neither
+/// more nor less than the session had.
+async fn resession(
+    inner: &Inner,
+    user_id: i32,
+    method: session::Method,
+    class: Option<passkey::Class>,
+) -> Option<String> {
+    let token = create_session(inner, user_id, false, method, class).await.ok()?;
     inner.revoke_sessions(user_id, Some(&token)).await;
     Some(token)
 }
@@ -2223,8 +2252,10 @@ async fn login_totp_submit(
     // replayed code is a failed check as far as the caller (and the lockout) is concerned — saying
     // "that code was already used" would tell an attacker holding a captured code that it was the right
     // one, which is precisely what they don't know yet.
-    let step = user.totp_key().and_then(|s| totp::verify_step(s, &form.code));
-    let mut ok = step.is_some_and(|step| user.totp_step_ok(step));
+    let mut ok = match user.totp_key().and_then(|s| totp::verify_step(s, &form.code)) {
+        Some(step) => spend_totp_step(&inner.db, user.id, step).await,
+        None => false,
+    };
     // Failing that, a **recovery code** (§5i) — the way in when the authenticator is gone. Tried second
     // so a normal login never touches the set, and spent on success so each code works exactly once.
     let mut used_recovery = false;
@@ -2250,7 +2281,7 @@ async fn login_totp_submit(
     let Some(token) = rotate_session(&inner, session.clone(), method, class).await else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "session error").into_response();
     };
-    complete_login(&inner, &user, method, step, headers, client_ip).await;
+    complete_login(&inner, &user, method, headers, client_ip).await;
     inner.usernames.clear(&user.username).await;
     let (jar, _) = with_session(&inner, jar, token);
     if used_recovery {
@@ -2264,11 +2295,13 @@ async fn login_totp_submit(
 /// Resolve the half-authenticated session (password ok, TOTP pending) and its user from the cookie.
 async fn pending_totp_user(inner: &Inner, headers: &HeaderMap) -> Option<(session::Model, user::Model)> {
     let session = current_session(inner, headers).await?;
-    if !session.awaiting_totp || session.expires_at < now_secs() {
+    // The idle clock too, and a closed account: a half-finished sign-in is no longer-lived, and no
+    // more able to finish, than a session it would become.
+    if !session.awaiting_totp || !inner.session_live(&session) {
         return None;
     }
     let user = user::Entity::find_by_id(session.user_id).one(&inner.db).await.ok()??;
-    Some((session, user))
+    user.is_active.then_some((session, user))
 }
 
 async fn logout(State(inner): State<Arc<Inner>>, jar: CookieJar) -> Response {
@@ -2414,11 +2447,13 @@ impl SelfCtx<'_> {
 
     /// The caller's password just changed (or went): give them one fresh session and delete the rest
     /// ([`resession`]), keeping the method their session was authenticated with (`fallback` for a row
-    /// that doesn't say). `csrf` follows the new cookie. Returns the jar, and whether it rotated.
+    /// that doesn't say) and its passkey's class. `csrf` follows the new cookie. Returns the jar, and
+    /// whether it rotated.
     async fn resession(&mut self, jar: CookieJar, fallback: session::Method) -> (CookieJar, bool) {
         let current = current_session(self.inner, &self.req.headers).await;
-        let method = current.and_then(|s| s.method()).unwrap_or(fallback);
-        match resession(self.inner, self.user.id, method).await {
+        let method = current.as_ref().and_then(|s| s.method()).unwrap_or(fallback);
+        let class = current.as_ref().and_then(|s| s.passkey_class());
+        match resession(self.inner, self.user.id, method, class).await {
             Some(token) => {
                 let (jar, csrf) = with_session(self.inner, jar, token);
                 self.csrf = csrf;

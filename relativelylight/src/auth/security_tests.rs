@@ -901,6 +901,44 @@ async fn a_totp_code_cannot_be_used_twice() {
 }
 
 #[tokio::test]
+async fn a_closed_account_cannot_finish_its_second_step() {
+    // Closed between the password and the code: the half-finished sign-in can't be completed.
+    let fx = Fx::new().await;
+    fx.user("alice").await;
+    let secret = fx.enable_totp("alice").await;
+    let res = fx.post("/login", &form(&[("username", "alice"), ("password", PW)]), None).await;
+    let pending = fx.cookie(&res.session_token(fx.auth.session_cookie_name()).unwrap());
+    fx.deactivate("alice").await;
+    let res = fx.post("/login/totp", &form(&[("code", &totp::current_code(&secret))]), Some(&pending)).await;
+    res.assert_redirect("/login");
+    assert!(res.session_token(fx.auth.session_cookie_name()).is_none(), "no session issued");
+    assert!(fx.row("alice").await.totp_last_step.is_none(), "and the code isn't spent");
+}
+
+#[tokio::test]
+async fn one_code_sent_twice_at_once_opens_one_session() {
+    // The guard is spent in the database, not checked on a loaded row: two requests carrying the same
+    // code at the same moment (an attacker racing the victim) must not both get in.
+    let fx = Fx::new().await;
+    fx.user("alice").await;
+    let secret = fx.enable_totp("alice").await;
+    let mut pending = Vec::new();
+    for _ in 0..2 {
+        let res = fx.post("/login", &form(&[("username", "alice"), ("password", PW)]), None).await;
+        pending.push(fx.cookie(&res.session_token(fx.auth.session_cookie_name()).unwrap()));
+    }
+    let code = totp::current_code(&secret);
+    let body = form(&[("code", &code)]);
+    let (a, b) = tokio::join!(
+        fx.post("/login/totp", &body, Some(&pending[0])),
+        fx.post("/login/totp", &body, Some(&pending[1])),
+    );
+    let mut statuses = [a.status, b.status];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::SEE_OTHER, StatusCode::UNAUTHORIZED], "exactly one gets in");
+}
+
+#[tokio::test]
 async fn disabling_2fa_clears_the_replay_guard() {
     // A stale step would outlive the secret and silently reject the first codes of a re-enrolment, for
     // as long as it took the clock to pass the old ceiling.
@@ -2451,11 +2489,13 @@ async fn break_glass_reopens_a_locked_out_admin_but_refuses_sso_accounts() {
     let fx = Fx::new().await;
     fx.user("admin").await;
     fx.enable_totp("admin").await;
+    let intruder = fx.session_for("admin").await; // whoever the account is being taken back from
     fx.deactivate("admin").await; // disabled *and* holding an authenticator nobody has
 
     reset_admin_access(&fx.db, "admin", "admin", OTHER_PW).await.unwrap();
     let row = fx.row("admin").await;
     assert!(row.is_active, "break-glass re-activates");
+    assert!(fx.session_row(&intruder).await.is_none(), "and ends the sessions the account had");
     assert!(row.totp_secret.is_none() && row.totp_pending.is_none(), "break-glass clears 2FA");
 
     // The point of it: the admin can log in with the new password, with no second-factor step.
@@ -4653,6 +4693,24 @@ async fn a_password_set_by_someone_else_must_be_changed() {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert!(!fx.row("bob").await.must_change_password);
     fx.try_login("bob").await.assert_redirect("/");
+}
+
+#[tokio::test]
+async fn a_password_change_keeps_the_sessions_passkey_class() {
+    // The fresh session a password change leaves the caller with is the one they had, re-issued: the
+    // same method and the same passkey class, so it is neither stronger nor (under a policy that
+    // counts the class) weaker than before.
+    use session::Method as M;
+    let fx = Fx::new().await;
+    fx.user("alice").await;
+    let token = session_with(&fx, "alice", M::Passkey, Some("attested")).await;
+    let change = form(&[("current_password", PW), ("new_password", OTHER_PW), ("confirm_password", OTHER_PW)]);
+    let res = fx.post("/profile", &change, Some(&fx.cookie(&token))).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let fresh = res.session_token(fx.auth.session_cookie_name()).expect("a fresh session");
+    assert_ne!(fresh, token);
+    let row = fx.session_row(&fresh).await.unwrap();
+    assert_eq!((row.method.as_str(), row.passkey_class.as_deref()), ("passkey", Some("attested")));
 }
 
 #[tokio::test]

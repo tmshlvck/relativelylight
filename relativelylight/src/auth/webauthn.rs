@@ -971,7 +971,7 @@ pub(super) async fn second_factor_finish(
     else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "session error").into_response();
     };
-    super::complete_login(&inner, &account, method, None, headers, client_ip).await;
+    super::complete_login(&inner, &account, method, headers, client_ip).await;
     inner.usernames.clear(&account.username).await;
     let (jar, _) = super::with_session(&inner, jar, token);
     (jar, Redirect::to(&to)).into_response()
