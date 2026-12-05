@@ -7,14 +7,14 @@
 {%- if let Some(n) = v.notices.policy %}<div class="alert alert-warning" role="alert">{{ n }}</div>{% endif %}
 {%- if let Some(n) = v.notices.password %}<div class="alert alert-warning" role="alert">{{ n }}</div>{% endif %}
 {{ m::alert(error, success) }}
-{%- call m::cards_start() %}{% endcall %}
+{%- call m::cards() %}
 {%- if let Some(provider) = v.sso %}
-{%- call m::card_start("Sign-in") %}{% endcall %}
+{%- call m::card("Sign-in") %}
 <p class="small mb-0">This account signs in through <strong>{{ provider }}</strong> (single sign-on).
 Its password and group memberships are managed by that identity provider.</p>
-{%- call m::card_end() %}{% endcall %}
+{%- endcall %}
 {%- else if v.has_password %}
-{%- call m::card_start("Password") %}{% endcall %}
+{%- call m::card("Password") %}
 <form method="post" action="/profile">
   {{ m::csrf(csrf) }}
   {%- call m::username(v.reauth.username) %}{% endcall %}
@@ -25,9 +25,9 @@ Its password and group memberships are managed by that identity provider.</p>
   {%- call m::new_password_fields() %}{% endcall %}
   <button class="btn btn-primary btn-sm" type="submit">Change password</button>
 </form>
-{%- call m::card_end() %}{% endcall %}
+{%- endcall %}
 {%- else %}
-{%- call m::card_start("Password") %}{% endcall %}
+{%- call m::card("Password") %}
 <p class="text-muted small">This account signs in with a passkey and has no password.</p>
 <form method="post" action="/profile">
   {{ m::csrf(csrf) }}
@@ -36,10 +36,10 @@ Its password and group memberships are managed by that identity provider.</p>
   {{- m::reauth("rl-setpw", v.reauth, "To add a password, confirm your identity.") }}
   <button class="btn btn-primary btn-sm" type="submit">Set password</button>
 </form>
-{%- call m::card_end() %}{% endcall %}
+{%- endcall %}
 {%- endif %}
 {%- if let Some(card) = v.passkeys %}{{ card|safe }}{% endif %}
-{%- call m::card_start("Two-factor authentication") %}{% endcall %}
+{%- call m::card("Two-factor authentication") %}
 {%- if v.totp_on %}
 <p class="small mb-2"><span class="badge text-bg-success me-1">On</span>
 <span class="text-muted">A code from your authenticator app is required at each sign-in.</span></p>
@@ -53,10 +53,10 @@ Its password and group memberships are managed by that identity provider.</p>
 <span class="text-muted">Protect your account with a code from an authenticator app (TOTP) at each sign-in.</span></p>
 <a class="btn btn-outline-primary btn-sm" href="/profile/totp">Set up 2FA</a>
 {%- endif %}
-{%- call m::card_end() %}{% endcall %}
+{%- endcall %}
 {%- if let Some(left) = v.recovery_left %}
 {#- Only with 2FA on: codes recover a second factor, so without one there is nothing for them to do. #}
-{%- call m::card_start("Recovery codes") %}{% endcall %}
+{%- call m::card("Recovery codes") %}
 <p class="text-muted small mb-2">One-time codes for signing in when your authenticator app is
 unavailable.
 {%- if *left == 0 %} <strong>No codes left.</strong> If you lose your authenticator now, only an administrator can restore your access. Generate a new set.
@@ -69,9 +69,9 @@ unavailable.
   {{- m::reauth("rl-rec", v.reauth, "To generate new codes, confirm your identity.") }}
   <button class="btn btn-outline-secondary btn-sm" type="submit">Generate new codes</button>
 </form>
-{%- call m::card_end() %}{% endcall %}
+{%- endcall %}
 {%- endif %}
-{%- call m::card_start("Other sessions") %}{% endcall %}
+{%- call m::card("Other sessions") %}
 {#- Other sessions only: a button that signed you out of this page too would be no use. #}
 <p class="text-muted small mb-2">Sign out of every other browser and device where this account is
 signed in, such as a shared or lost device. This session stays signed in.</p>
@@ -79,6 +79,6 @@ signed in, such as a shared or lost device. This session stays signed in.</p>
   {{ m::csrf(csrf) }}
   <button class="btn btn-outline-secondary btn-sm" type="submit">Sign out other sessions</button>
 </form>
-{%- call m::card_end() %}{% endcall %}
+{%- endcall %}
 {{ v.more|safe }}
-{%- call m::cards_end() %}{% endcall %}
+{%- endcall %}

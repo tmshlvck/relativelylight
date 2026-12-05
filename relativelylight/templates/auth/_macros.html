@@ -113,11 +113,11 @@
     heights. CSS columns would close the gaps, but they rebalance whenever a card grows or shrinks
     (a confirmation, a new key), and the cards jump between columns. `minmax(0, 1fr)` keeps a long
     token (an API key) from widening its column. -#}
-{%- macro cards_start() %}<style>.rl-cards{display:grid;gap:1rem;align-items:start}
-@media (min-width:992px){.rl-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}</style><div class="rl-cards">{%- endmacro -%}
-{%- macro cards_end() %}</div>{%- endmacro -%}
+{%- macro cards() %}<style>.rl-cards{display:grid;gap:1rem;align-items:start}
+@media (min-width:992px){.rl-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}</style><div class="rl-cards">
+{{- caller() }}</div>{%- endmacro -%}
 
-{#- One card. -#}
-{%- macro card_start(title) %}<div class="rl-card card"><div class="card-body">
-<h2 class="h6 card-title mb-3">{{ title }}</h2>{%- endmacro -%}
-{%- macro card_end() %}</div></div>{%- endmacro -%}
+{#- One card, titled `title`, around the call block's body. -#}
+{%- macro card(title) %}<div class="rl-card card"><div class="card-body">
+<h2 class="h6 card-title mb-3">{{ title }}</h2>
+{{- caller() }}</div></div>{%- endmacro -%}

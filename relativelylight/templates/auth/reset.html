@@ -5,15 +5,15 @@
 <p class="text-muted small mb-3">Each change on this page acts on another user's account, so each asks
 you to confirm your own identity.</p>
 {{ m::alert(error, success) }}
-{%- call m::cards_start() %}{% endcall %}
+{%- call m::cards() %}
 {%- if let Some(provider) = t.sso %}
-{%- call m::card_start("Sign-in") %}{% endcall %}
+{%- call m::card("Sign-in") %}
 <p class="small mb-0">This account signs in through <strong>{{ provider }}</strong> (single sign-on).
 Its password is managed by that identity provider, and its group memberships are updated from the
 provider at each sign-in.</p>
-{%- call m::card_end() %}{% endcall %}
+{%- endcall %}
 {%- else %}
-{%- call m::card_start("Reset password") %}{% endcall %}
+{%- call m::card("Reset password") %}
 <p class="text-muted small">Set a new password without the current one. The user is asked to choose
 their own at their next sign-in.
 {%- if !t.has_password %} The account currently has no password; it signs in with a passkey.{% endif %}</p>
@@ -23,9 +23,9 @@ their own at their next sign-in.
   {{- m::reauth("rl-mgr-pw", reauth, "To reset this password, confirm your identity.") }}
   <button class="btn btn-primary btn-sm" type="submit">Reset password</button>
 </form>
-{%- call m::card_end() %}{% endcall %}
+{%- endcall %}
 {%- endif %}
-{%- call m::card_start("Two-factor authentication") %}{% endcall %}
+{%- call m::card("Two-factor authentication") %}
 {%- if t.totp_on %}
 <p class="small mb-2"><span class="badge text-bg-success me-1">On</span>
 <span class="text-muted">Turning it off lets {{ t.username }} sign in without a second factor until they set it up again.</span></p>
@@ -37,9 +37,9 @@ their own at their next sign-in.
 {%- else %}
 <p class="small mb-0"><span class="badge text-bg-danger">Off</span></p>
 {%- endif %}
-{%- call m::card_end() %}{% endcall %}
+{%- endcall %}
 {%- if t.passkeys > 0 %}
-{%- call m::card_start("Passkeys") %}{% endcall %}
+{%- call m::card("Passkeys") %}
 <p class="text-muted small mb-2">{{ t.username }} has {{ t.passkeys }} passkey{% if t.passkeys != 1 %}s{% endif %}.
 {%- if !t.has_password %} The account has no password, so removing them leaves it no way to sign in until you set one.{% endif %}</p>
 <form method="post" action="/profile/{{ t.id }}/passkeys/remove">
@@ -47,6 +47,6 @@ their own at their next sign-in.
   {{- m::reauth("rl-mgr-pk", reauth, "To remove this user's passkeys, confirm your identity.") }}
   <button class="btn btn-outline-danger btn-sm" type="submit">Remove all passkeys</button>
 </form>
-{%- call m::card_end() %}{% endcall %}
+{%- endcall %}
 {%- endif %}
-{%- call m::cards_end() %}{% endcall %}
+{%- endcall %}

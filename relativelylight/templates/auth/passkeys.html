@@ -2,7 +2,7 @@
 {#- The passkeys card (AUTH.md §5l) on the caller's /profile. Adding happens here, in one go: the form
     carries the registration challenge, and its button runs the browser's prompt — after the passkey
     prompt that confirms it's you, when nothing was typed — then posts. #}
-{%- call m::card_start("Passkeys") %}{% endcall %}
+{%- call m::card("Passkeys") %}
 <p class="text-muted small mb-2">Sign in with your fingerprint, face, device PIN or a security key.
 There is nothing to type, and a passkey works only on this site, so it cannot be phished.
 {%- if let Some(r) = requirement %} {{ r }}{% endif %}</p>
@@ -56,4 +56,4 @@ Removing your password signs out your other sessions; you can set a new one at a
   <button class="btn btn-outline-danger btn-sm" type="submit">Remove my password</button>
 </form>
 {%- endif %}
-{%- call m::card_end() %}{% endcall %}
+{%- endcall %}
