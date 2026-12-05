@@ -111,13 +111,15 @@ pub async fn import_csv(
     text: &str,
     tz: &Tz,
 ) -> Result<ImportReport> {
-    import_pinned(engine, slug, cols, text, tz, &text::Pins::default()).await
+    import_pinned(engine, slug, cols, text, tz, &text::Pins::default(), true).await
 }
 
 /// [`import_csv`] through a pinned view (`Table::fixed_filter`, `Table::fixed_in`): every row is written
 /// with the single-value pins, whatever its own cells say; a row whose set-pinned column holds a
 /// value outside its set is rejected; and a row naming a primary key outside the view is rejected
-/// rather than updated — an import can't reach further than the table it was posted from.
+/// rather than updated — an import can't reach further than the table it was posted from. Without
+/// `may_update` (the table offers no edit, or the gate refuses `Update`), a row naming a primary key is
+/// rejected: an import that may only create can't be a way to overwrite rows.
 pub(crate) async fn import_pinned(
     engine: &Engine,
     slug: &str,
@@ -125,6 +127,7 @@ pub(crate) async fn import_pinned(
     text: &str,
     tz: &Tz,
     pins: &text::Pins,
+    may_update: bool,
 ) -> Result<ImportReport> {
     let pk = engine.pk(slug)?;
     let mut rdr = csv::ReaderBuilder::new().flexible(true).from_reader(text.as_bytes());
@@ -144,6 +147,10 @@ pub(crate) async fn import_pinned(
         return Ok(report); // unparseable CSV: say so, write nothing
     }
     for (i, (key, body)) in rows.iter_mut().enumerate() {
+        if let Some(key) = key.as_ref().filter(|_| !may_update) {
+            report.fail(i, format!("row {key}: this table can't update rows, only add them"));
+            continue;
+        }
         pins.apply(body, cols, tz);
         // A row without a key is a create, and must carry a value in each set.
         for (name, message) in pins.refusals(body, cols, key.is_none()) {

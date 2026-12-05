@@ -121,7 +121,13 @@ pub(crate) async fn apply(
                 },
                 None => posted.one("csv").unwrap_or("").to_string(),
             };
-            let report = crate::crud::csv_io::import_pinned(s.engine, s.slug, cols, &text, &tz, &s.pins).await?;
+            // A row naming a key updates that row: it takes the table's edit, and the gate's `Update`,
+            // as well as the `Create` the import was let in by.
+            let may_update = s.writes.update
+                && authorize(s.engine, Operation::Update, s.slug, caller).await.is_ok();
+            let report =
+                crate::crud::csv_io::import_pinned(s.engine, s.slug, cols, &text, &tz, &s.pins, may_update)
+                    .await?;
             // The import is all-or-nothing, so a file with bad rows applied *nothing* — say so, in
             // the dialog, with the text still in it. Redirecting to an unchanged list would look
             // like the import had worked.

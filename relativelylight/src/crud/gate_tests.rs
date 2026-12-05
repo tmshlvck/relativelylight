@@ -15,7 +15,7 @@
 //! - CSRF: every write needs the token, reads need nothing, and a bearer client is exempt.
 
 use super::engine::{Accessor, Column, Engine, Error, ListQuery, Page, Result};
-use super::ui::{Form, Table, ViewState};
+use super::ui::{Form, Outcome, Table, ViewState};
 use crate::auth::{migrate, Auth, UserReadGroupWrite};
 use crate::authz::{Authz, Caller, Decision, Operation};
 use axum::body::Body;
@@ -267,6 +267,40 @@ async fn each_switch_refuses_exactly_its_own_writes() {
             }
         }
     }
+}
+
+/// A gate that allows every operation but `Update`.
+struct NoUpdate;
+
+#[async_trait::async_trait]
+impl Authz for NoUpdate {
+    async fn authorize(&self, op: Operation, _: &Caller<'_>) -> Decision {
+        if op == Operation::Update { Decision::Denied } else { Decision::Allow }
+    }
+}
+
+#[tokio::test]
+async fn an_import_that_may_only_create_cannot_update_a_row() {
+    // A row naming a key is an update: refused when the gate denies `Update` or the table offers no
+    // edit, though the import itself (a `Create`) is let in.
+    let keyed = "_op=import&csv=id,name%0A1,x%0A";
+    let (denied, calls) = engine_with(Arc::new(NoUpdate), None);
+    let (allowed, _) = engine_with(Fixed::new(Decision::Allow), None);
+    for (what, table) in [
+        ("gate denies Update", Table::new(&denied, "thing")),
+        ("edit(false)", Table::new(&allowed, "thing").edit(false)),
+    ] {
+        let out = table.submit(&no_headers(), IP, keyed.as_bytes(), &ViewState::default()).await;
+        assert!(matches!(out, Ok(Outcome::Invalid(_))), "{what}: {out:?}");
+    }
+    assert_eq!(calls.snapshot().1, 0, "nothing was written");
+    // Positive controls: a row without a key still imports under the same gate, and a keyed row
+    // imports where updating is allowed.
+    let plain = "_op=import&csv=name%0Ax%0A";
+    let out = Table::new(&denied, "thing").submit(&no_headers(), IP, plain.as_bytes(), &ViewState::default()).await;
+    assert!(matches!(out, Ok(Outcome::Done(_))), "{out:?}");
+    let out = Table::new(&allowed, "thing").submit(&no_headers(), IP, keyed.as_bytes(), &ViewState::default()).await;
+    assert!(matches!(out, Ok(Outcome::Done(_))), "{out:?}");
 }
 
 #[tokio::test]

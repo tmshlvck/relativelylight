@@ -960,7 +960,9 @@ Format (round-trippable): header = column names (write-only omitted); field → 
 field → `YYYY-MM-DD HH:MM` **in the caller's timezone**, so the file agrees with the screen (see
 [TIME.md](TIME.md)); to-one → the target id (blank if none); N:M → ids joined with `|` (e.g. `1|3`).
 On import a row **with** a PK value updates that row, **without** creates one; read-only columns are
-ignored, and datetimes are read back through the same zone.
+ignored, and datetimes are read back through the same zone. The import is authorized as a `Create`; a
+row with a PK value also needs what an edit needs (the table's `edit` and the gate's `Update`), else it
+is rejected like a bad cell, so an import can't be the way around a table that may only add rows.
 
 **Import is all-or-nothing.** One backend transaction covers the whole file, so a file that fails on line
 40 leaves the first 39 rows unapplied — you fix the spreadsheet and re-upload it, rather than hunting for
