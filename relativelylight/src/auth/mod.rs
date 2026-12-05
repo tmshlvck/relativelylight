@@ -838,6 +838,41 @@ impl Inner {
     ///
     /// `who` is whoever is confirming (the manager, on a manager's page): an SSO account's confirmation
     /// at its provider is kept on their session, and spent here.
+    /// Re-authentication for **removing or replacing** the account's own TOTP (§5h): with 2FA on, the
+    /// password alone doesn't do — a code, a passkey, or one of its recovery codes (§5i, spent) does.
+    /// A password typed for whoever took over the session would otherwise strip the very factor that
+    /// stands in their way. Without 2FA on, it is [`reauth`](Self::reauth).
+    async fn reauth_second(
+        &self,
+        user: &user::Model,
+        who: &Identity,
+        proof: &ReauthInput,
+        recovery_code: &str,
+    ) -> Result<(), String> {
+        if !user.has_totp() {
+            return self.reauth(user, who, proof).await;
+        }
+        if !proof.passkey_response.trim().is_empty() || !proof.totp_code.trim().is_empty() {
+            // Without the password, `reauth` decides on the passkey or the code alone.
+            let second = ReauthInput { current_password: String::new(), ..proof.clone() };
+            return self.reauth(user, who, &second).await;
+        }
+        if !recovery::normalize(recovery_code).is_empty() {
+            return match recovery::consume(&self.db, user.id, recovery_code).await {
+                true => Ok(()),
+                false => Err("That recovery code is not valid, or has already been used.".into()),
+            };
+        }
+        Err(match passkey::count(&self.db, user.id).await > 0 {
+            true => "Confirm with a code from your authenticator app, your passkey or a recovery code. \
+                     Your password alone is not enough to change your second factor."
+                .into(),
+            false => "Confirm with a code from your authenticator app or a recovery code. Your \
+                      password alone is not enough to change your second factor."
+                .into(),
+        })
+    }
+
     async fn reauth(&self, user: &user::Model, who: &Identity, proof: &ReauthInput) -> Result<(), String> {
         if !self.has_any_factor(user).await {
             // A local account with no factor at all, which can't sign in to have a session.
@@ -863,10 +898,10 @@ impl Inner {
                         stamp_login(&self.db, user.id, Some(step)).await; // spend it
                         Ok(())
                     }
-                    _ => Err("That code is not valid. Try the current one from your app.".into()),
+                    _ => Err("That code is not valid. Enter the current code from your authenticator app.".into()),
                 };
             }
-            return Err("This account has no authenticator app — enter your password instead.".into());
+            return Err("This account has no authenticator app. Confirm another way.".into());
         }
         if !proof.current_password.is_empty() {
             return if has_password && verify_password(&user.password_hash, &proof.current_password) {
@@ -960,6 +995,7 @@ impl Inner {
             None => None,
         };
         ReauthView {
+            username: user.username.clone(),
             has_password: user.password_is_factor(),
             totp_on: user.has_totp(),
             passkey: self.passkey_ask(user).await,
@@ -1051,14 +1087,14 @@ impl Inner {
     fn policy_notice(&self, user: &user::Model) -> String {
         let can_passkey = self.passkeys_on() && !user.is_sso();
         match self.min_level {
-            Level::Attested => "This site needs a security key of a model it trusts. Add one under \
-                Passkeys below; until then you can use only this page."
+            Level::Attested => "This site requires a security key of an approved model. Add one under \
+                Passkeys below; until then, only this page is available."
                 .into(),
-            _ if can_passkey => "This site needs a second way to confirm it's you. Add an authenticator \
-                app or a passkey below; until then you can use only this page."
+            _ if can_passkey => "This site requires a second factor. Set up an authenticator app or add \
+                a passkey below; until then, only this page is available."
                 .into(),
-            _ => "This site needs a second way to confirm it's you. Add an authenticator app below; \
-                until then you can use only this page."
+            _ => "This site requires a second factor. Set up an authenticator app below; until then, \
+                only this page is available."
                 .into(),
         }
     }
@@ -1067,12 +1103,12 @@ impl Inner {
     fn password_notice(&self, why: user::PasswordChange) -> String {
         match why {
             user::PasswordChange::Expired => format!(
-                "Your password is older than {} days, this site's limit. Choose a new one below; you \
-                 can keep using the site meanwhile.",
+                "Your password is older than {} days, the maximum this site allows. Choose a new one \
+                 below; you can continue to use the site in the meantime.",
                 self.password_max_age_days
             ),
-            _ => "Your password was set by an administrator. Choose your own below; you can keep \
-                using the site meanwhile."
+            _ => "Your password was set by an administrator. Choose a new one below; you can continue \
+                to use the site in the meantime."
                 .into(),
         }
     }
@@ -1168,7 +1204,7 @@ impl Inner {
             who: who.clone(),
             csrf: csrf.to_string(),
             headers: headers.clone(),
-            reauth_fields: reauth_fields_html(reauth, "Confirm it's you."),
+            reauth_fields: reauth_fields_html(reauth, "Confirm your identity."),
         };
         hook(ctx).await
     }
@@ -2153,7 +2189,7 @@ async fn second_step_page(
         true => inner.second_factor_ask(user).await,
         false => None,
     };
-    Html((inner.login_shell)(&totp_login_html(error, csrf, user.has_totp(), passkey.as_ref()), req))
+    Html((inner.login_shell)(&totp_login_html(error, csrf, &user.username, user.has_totp(), passkey.as_ref()), req))
 }
 
 #[derive(serde::Deserialize)]
@@ -2172,8 +2208,9 @@ struct TotpForm {
     /// secret, so another factor confirms it.
     #[serde(flatten)]
     reauth: ReauthInput,
-    /// A single-use **recovery code** (§5i), accepted at `/login/totp` in place of `code` when the
-    /// authenticator is gone. Unused at `/profile/totp`.
+    /// A single-use **recovery code** (§5i): at `/login/totp` in place of `code` when the
+    /// authenticator is gone; at `/profile/totp`, re-enrolling over an active 2FA, in place of a code
+    /// from the outgoing authenticator (`Inner::reauth_second`).
     #[serde(default)]
     recovery_code: String,
     #[serde(default, rename = "_csrf")]
@@ -2318,6 +2355,9 @@ struct ResetForm {
 struct ReauthForm {
     #[serde(flatten)]
     reauth: ReauthInput,
+    /// A recovery code (§5i): it confirms only turning off one's own 2FA (`Inner::reauth_second`).
+    #[serde(default)]
+    recovery_code: String,
     #[serde(default, rename = "_csrf")]
     csrf: Option<String>,
 }
@@ -2676,17 +2716,20 @@ async fn totp_setup_submit(
     let Some(pending) = cx.user.pending_totp_key().map(str::to_string) else {
         return Ok(Redirect::to(PROFILE_PATH).into_response()); // nothing in progress
     };
-    // Re-authenticated (§5h): an intruder's own authenticator would lock the real user out. A first
-    // enrolment has no active secret to check a code against, so its factor is the password or a passkey.
-    if let Err(msg) = inner.reauth(&cx.user, &cx.who, &form.reauth).await {
-        return Err(render_totp_setup(&inner, &cx.who, &cx.user, &pending, Some(&msg), &cx.csrf, &req).await);
-    }
-    // Not lockout-limited: enrolling is authenticated, and the code being guessed is the caller's own
-    // pending secret — there is nobody else's account to reach by guessing it.
+    // The new code first: it is checked against the caller's own pending secret and spends nothing,
+    // so a mistyped one doesn't cost the factor that confirms the change. Not lockout-limited:
+    // enrolling is authenticated, and there is nobody else's account to reach by guessing it.
     let Some(step) = totp::verify_step(&pending, &form.code) else {
         let msg = Some("That code didn't match. Try again.");
         return Err(render_totp_setup(&inner, &cx.who, &cx.user, &pending, msg, &cx.csrf, &req).await);
     };
+    // Re-authenticated (§5h): an intruder's own authenticator would lock the real user out. A first
+    // enrolment has no active secret to check a code against, so its factor is the password or a
+    // passkey; a re-enrolment replaces the second factor, so it asks for that factor (or a recovery
+    // code), exactly as turning it off does — otherwise re-enrolling would be the way around that.
+    if let Err(msg) = inner.reauth_second(&cx.user, &cx.who, &form.reauth, &form.recovery_code).await {
+        return Err(render_totp_setup(&inner, &cx.who, &cx.user, &pending, Some(&msg), &cx.csrf, &req).await);
+    }
     let mut am: user::ActiveModel = cx.user.clone().into();
     am.totp_secret = Set(Some(pending));
     am.totp_pending = Set(None);
@@ -2815,7 +2858,7 @@ async fn sessions_revoke(
     let event = serde_json::json!({ "sessions_revoked": revoked });
     inner.notify_own(&cx.who, event, headers, client_ip).await;
     let msg = match revoked {
-        0 => "This is your only session — nothing else to sign out.".to_string(),
+        0 => "There are no other sessions to sign out.".to_string(),
         1 => "1 other session signed out.".to_string(),
         n => format!("{n} other sessions signed out."),
     };
@@ -2831,7 +2874,7 @@ async fn totp_self_disable(
     Form(form): Form<ReauthForm>,
 ) -> Result<Response, Response> {
     let mut cx = self_post(&inner, &req, form.csrf.as_deref()).await?;
-    if let Err(msg) = inner.reauth(&cx.user, &cx.who, &form.reauth).await {
+    if let Err(msg) = inner.reauth_second(&cx.user, &cx.who, &form.reauth, &form.recovery_code).await {
         return Err(cx.reply(StatusCode::FORBIDDEN, Err(&msg)).await);
     }
     cx.user = clear_totp(&inner, cx.user).await;

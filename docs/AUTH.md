@@ -202,6 +202,14 @@ by row in this order, so a card keeps its place as the page answers ([why](DESIG
 - recovery codes, when 2FA is on;
 - other sessions, and API keys (§5k).
 
+**Password managers are told whose credentials a form takes.** Every page form with a password
+field carries the account's username in a hidden `autocomplete="username"` input. This covers the
+profile's password card and every confirm-it's-you block, `Auth::reauth_fields` included. The
+second sign-in step carries it too. Fields are marked `current-password`, `new-password` or
+`one-time-code`, so a manager fills the right account's password and code and leaves the other
+inputs alone. A manager resetting someone else's password gets `autocomplete="off"` instead: that
+password isn't theirs to save.
+
 One message, at the top, answers whatever was just done. Your `profile_shell` gives it a wide
 column, not a narrow card of its own, and nothing that lays it out again: the fragment carries its
 grid, so put it in a plain block, not inside your own grid, flex row or CSS columns.
@@ -319,7 +327,8 @@ re-shows the same QR. `Auth::totp_issuer(name)` sets the issuer label authentica
 **Recovery codes.** A lost authenticator is handled by single-use recovery codes, issued with the
 enrolment — see §5i.
 
-**Disable.** `POST /profile/totp/disable` turns off the caller's own 2FA. A **manager** (a
+**Disable.** `POST /profile/totp/disable` turns off the caller's own 2FA, confirmed with the second
+factor itself (a code, a passkey or a recovery code), not the password (§5h). A **manager** (a
 profile-manager group, §5) can disable *another* user's 2FA via `POST /profile/{id}/totp/disable`
 (shown on the `/profile/{id}` page) — but managers can never *set up* 2FA for someone else, since
 enrolment needs that user's device. Disabling clears `totp_secret`, `totp_pending` **and**
@@ -669,10 +678,15 @@ holding a stolen session entrench ask for a factor again, per request
 **Any factor the account has.** A `current_password`, a `totp_code`, or a passkey (§5l) satisfies it;
 the confirm block offers only the factors the account has. A **fresh code is preferred** when
 the account has 2FA, and a code accepted here is **spent** (§5a), so the module checks the rest of
-the form first: a new password the policy refuses leaves the code, or a provider's confirmation,
-for the corrected submit. Enrolment is the one asymmetric
-case: a *first* enrolment has no active secret to check a code against, so the password is the
-factor; a re-enrolment can use either.
+the form first: a new password the policy refuses, or a new authenticator's mistyped code, leaves the
+code, or a provider's confirmation, for the corrected submit.
+
+**Except the second factor itself.** With 2FA on, turning it off (`POST /profile/totp/disable`)
+and enrolling a new authenticator over it (`POST /profile/totp`) take a `totp_code`, a passkey,
+or a `recovery_code` (§5i, spent). The password alone is refused, and so is an SSO account's provider
+confirmation. The confirm block on those two forms offers just these
+([why](AUTH-SECURITY.md#re-authentication)). A *first* enrolment has no second factor yet, so any
+factor confirms it. A manager disabling someone else's 2FA confirms with any factor of their own.
 
 **An SSO account confirms at its provider** ([why](AUTH-SECURITY.md#re-authentication)). Its
 confirm block offers **Confirm with Google** (beside a TOTP or passkey it has added): a round trip to
@@ -697,7 +711,7 @@ present it.
 struct DeleteForm { #[serde(flatten)] reauth: auth::ReauthInput /* , your fields */ }
 
 // rendering: the inputs for whichever factors the caller has, inside your <form>
-let fields = auth.reauth_fields(&who, "Confirm it's you before deleting.").await;
+let fields = auth.reauth_fields(&who, "To delete it, confirm your identity.").await;
 
 // handling the post
 let Some(who) = auth.identify(&headers).await else { return redirect_to_login() };
@@ -741,8 +755,11 @@ and profile pages' alone.
 are 10 characters from a 30-symbol Crockford-style alphabet (nothing reads as `0`/`1`), ~49 bits of
 entropy, and the hash is domain-separated by user id.
 
-**A recovery code does not satisfy re-authentication** (§5h). It gets you *in*; it does not authorise
-entrenching ([why](AUTH-SECURITY.md#recovery-codes)).
+**A recovery code confirms only removing or replacing 2FA** (§5h). It stands in for the lost
+authenticator there: turning 2FA off, or enrolling a new authenticator (which issues a fresh set).
+Each use spends a code, so a recovery sign-in followed by a re-enrolment uses two. It confirms
+nothing else: a code gets you *in*, and does not authorise minting keys, passkeys or a new set
+([why](AUTH-SECURITY.md#recovery-codes)).
 
 **Guessing is braked** by the same per-account counter as a wrong TOTP code (§5e). An **empty**
 submission — no code and no recovery code — is refused *without* counting

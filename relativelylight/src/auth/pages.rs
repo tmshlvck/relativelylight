@@ -33,6 +33,9 @@ fn render(t: impl Template) -> String {
 /// The confirm-it's-you block's inputs (`_macros.html` → `reauth`): which factors the account has to
 /// offer. Built per render by `Inner::reauth_view`, which also creates the passkey challenge.
 pub(super) struct ReauthView {
+    /// The confirming account's username, given to password managers beside its password field so
+    /// they fill that account's password (and nothing into the other inputs).
+    pub username: String,
     pub has_password: bool,
     pub totp_on: bool,
     pub passkey: Option<PasskeyAsk>,
@@ -43,7 +46,7 @@ pub(super) struct ReauthView {
 impl ReauthView {
     /// No factor at all: the safe stand-in when a page has no account to ask about.
     pub fn none() -> Self {
-        Self { has_password: false, totp_on: false, passkey: None, sso: None }
+        Self { username: String::new(), has_password: false, totp_on: false, passkey: None, sso: None }
     }
 }
 
@@ -117,6 +120,8 @@ struct TotpLogin<'a> {
     error: Option<&'a str>,
     success: Option<&'a str>,
     csrf: &'a str,
+    /// The account signing in, for password managers: it picks the code of the right login.
+    username: &'a str,
     totp_on: bool,
     passkey: Option<&'a PasskeyAsk>,
 }
@@ -126,10 +131,11 @@ struct TotpLogin<'a> {
 pub(super) fn totp_login_html(
     error: Option<&str>,
     csrf: &str,
+    username: &str,
     totp_on: bool,
     passkey: Option<&PasskeyAsk>,
 ) -> String {
-    render(TotpLogin { error, success: None, csrf, totp_on, passkey })
+    render(TotpLogin { error, success: None, csrf, username, totp_on, passkey })
 }
 
 #[derive(Template)]
@@ -361,13 +367,15 @@ mod tests {
         };
         let card = api_key::Card { rows: vec![row()], zone: bad.into(), placeholder: bad.into() };
         let none = ReauthView::none();
+        // A password, so the username password managers are given is on the page too.
+        let reauth = ReauthView { username: bad.into(), has_password: true, ..ReauthView::none() };
         let target =
             Target { id: bad, sso: None, username: bad, totp_on: true, has_password: false, passkeys: 2 };
         let notices = Notices { policy: Some(bad.into()), password: Some(bad.into()) };
         let view = |has_password: bool, sso: Option<&'static str>| ProfileView {
             sso,
             has_password,
-            reauth: &none,
+            reauth: &reauth,
             totp_on: has_password,
             recovery_left: Some(2),
             notices: &notices,
@@ -376,11 +384,11 @@ mod tests {
         };
         let pages = [
             login_form_html(Some(bad), bad, true),
-            totp_login_html(Some(bad), bad, true, None),
-            totp_setup_html(&prov, &none, Some(bad), bad),
+            totp_login_html(Some(bad), bad, bad, true, None),
+            totp_setup_html(&prov, &reauth, Some(bad), bad),
             change_form_html(&view(true, None), Some(bad), None, bad),
             change_form_html(&view(false, Some(bad)), None, Some(bad), bad),
-            reset_form_html(&target, &none, Some(bad), None, bad),
+            reset_form_html(&target, &reauth, Some(bad), None, bad),
             reset_form_html(&Target { sso: Some(bad), ..target }, &none, None, Some(bad), bad),
             recovery_codes_html(&[], bad),
             csrf_rejected_html(bad),

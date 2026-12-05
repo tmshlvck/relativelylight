@@ -920,7 +920,9 @@ async fn disabling_2fa_clears_the_replay_guard() {
     .await;
     assert!(fx.row("alice").await.totp_last_step.is_some(), "guard set by the login");
 
-    let res = fx.post("/profile/totp/disable", &reauth_form(&[]), Some(&cookie)).await;
+    // The login spent the current code, so a recovery code confirms.
+    let codes = recovery::issue(&fx.db, fx.row("alice").await.id).await.expect("issue codes");
+    let res = fx.post("/profile/totp/disable", &form(&[("recovery_code", &codes[0])]), Some(&cookie)).await;
     assert_eq!(res.status, StatusCode::OK);
     let row = fx.row("alice").await;
     assert!(row.totp_secret.is_none(), "2FA off");
@@ -1583,9 +1585,9 @@ async fn turning_2fa_off_destroys_the_recovery_codes() {
     let mut cookie = fx.cookie(&fx.session_for("alice").await);
     let (_secret, codes) = enrol_with_codes(&fx, "alice", &mut cookie).await;
 
-    let res = fx.post("/profile/totp/disable", &reauth_form(&[]), Some(&cookie)).await;
+    let res = fx.post("/profile/totp/disable", &form(&[("recovery_code", &codes[0])]), Some(&cookie)).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert_eq!(recovery::remaining(&fx.db, id).await, 0, "the set is gone");
+    assert_eq!(recovery::remaining(&fx.db, id).await, 0, "the set is gone, not only the code spent");
     assert!(
         recovery::entity::Entity::find().all(&fx.db).await.unwrap().is_empty(),
         "rows deleted, not merely marked"
@@ -1602,31 +1604,99 @@ async fn turning_2fa_off_destroys_the_recovery_codes() {
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(recovery::remaining(&fx2.db, victim).await, 0, "cleared by the manager path too");
-    let _ = codes;
 }
 
 #[tokio::test]
-async fn a_recovery_code_does_not_satisfy_re_authentication() {
-    // Deliberate (§5i): a recovery code gets you *in*, it doesn't authorise entrenching. Otherwise one
-    // leaked code would be both a login and a licence to remove the second factor it bypassed — and the
-    // password already covers the lost-authenticator case for re-auth.
+async fn a_recovery_code_confirms_only_removing_or_replacing_the_second_factor() {
+    // §5i: a recovery code gets you *in*, and stands in for the lost authenticator where the
+    // authenticator is what's asked for: turning 2FA off and re-enrolling, where the password alone is
+    // not enough (§5h). Anything else it doesn't confirm — a leaked code must not mint API keys or a
+    // fresh set of codes.
     let fx = Fx::new().await;
     fx.user("alice").await;
     let mut cookie = fx.cookie(&fx.session_for("alice").await);
     let (_secret, codes) = enrol_with_codes(&fx, "alice", &mut cookie).await;
+    let id = fx.row("alice").await.id;
 
-    for field in ["totp_code", "recovery_code", "current_password"] {
+    // In the wrong field, it is not a code or a password.
+    for field in ["totp_code", "current_password"] {
         let res = fx
             .post("/profile/totp/disable", &form(&[(field, &codes[0])]), Some(&cookie))
             .await;
         assert_eq!(res.status, StatusCode::FORBIDDEN, "a recovery code in {field} must not confirm");
         assert!(fx.row("alice").await.has_totp(), "2FA still on");
     }
+    // Another re-authenticated action ignores it.
+    let res = fx
+        .post("/profile/totp/recovery", &form(&[("recovery_code", &codes[0])]), Some(&cookie))
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "a recovery code doesn't confirm new codes");
+    // One that isn't in the set confirms nothing.
+    let res = fx
+        .post("/profile/totp/disable", &form(&[("recovery_code", "abcde-fghjk")]), Some(&cookie))
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "an unknown recovery code must not confirm");
+    assert!(fx.row("alice").await.has_totp(), "2FA still on");
     assert_eq!(
-        recovery::remaining(&fx.db, fx.row("alice").await.id).await,
+        recovery::remaining(&fx.db, id).await,
         recovery::SET_SIZE as u64,
-        "and no code was consumed by the attempt"
+        "and no code was consumed by the attempts"
     );
+
+    // Re-enrolling: a mistyped new code spends nothing — the new code is checked first.
+    fx.get("/profile/totp", Some(&cookie)).await;
+    let pending = fx.row("alice").await.totp_pending.expect("pending secret");
+    let res = fx
+        .post("/profile/totp", &form(&[("code", "000000"), ("recovery_code", &codes[0])]), Some(&cookie))
+        .await;
+    assert!(res.body.contains("didn&#39;t match"), "the retry form: {}", res.body);
+    assert_eq!(recovery::remaining(&fx.db, id).await, recovery::SET_SIZE as u64, "nothing spent");
+    // Control: it confirms a re-enrolment, and is spent doing so.
+    let new_code = totp::current_code(&pending);
+    let res = fx
+        .post("/profile/totp", &form(&[("code", &new_code), ("recovery_code", &codes[0])]), Some(&cookie))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(fx.row("alice").await.totp_secret.as_deref(), Some(pending.as_str()), "re-enrolled");
+    // Re-enrolment issues a fresh set, so the spent code is gone with the old ones.
+    let token = res.session_token(fx.auth.session_cookie_name());
+    let cookie = token.map(|t| fx.cookie(&t)).unwrap_or(cookie);
+    let res = fx
+        .post("/profile/totp/disable", &form(&[("recovery_code", &codes[1])]), Some(&cookie))
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "the old set went with the old authenticator");
+    assert!(fx.row("alice").await.has_totp());
+}
+
+#[tokio::test]
+async fn re_enrolling_over_2fa_needs_the_second_factor_not_the_password() {
+    // Replacing the authenticator is as good as removing it — and worse, it locks the owner out — so a
+    // password alone, perhaps filled in by the browser for whoever holds the session, doesn't do.
+    let fx = Fx::new().await;
+    fx.user("alice").await;
+    let secret = fx.enable_totp("alice").await;
+    let cookie = fx.cookie(&fx.session_for("alice").await);
+    fx.get("/profile/totp", Some(&cookie)).await;
+    let pending = fx.row("alice").await.totp_pending.expect("pending secret");
+    let new_code = totp::current_code(&pending);
+
+    let res = fx.post("/profile/totp", &reauth_form(&[("code", &new_code)]), Some(&cookie)).await;
+    assert!(res.body.contains("password alone is not enough"), "the password alone: {}", res.body);
+    assert_eq!(fx.row("alice").await.totp_secret.as_deref(), Some(secret.as_str()), "unchanged");
+    // The page offers no password field for it, but the recovery code.
+    assert!(!res.body.contains("name=\"current_password\""), "{}", res.body);
+    assert!(res.body.contains("name=\"recovery_code\""), "{}", res.body);
+
+    // Control: a code from the outgoing authenticator, the password still sent alongside.
+    let res = fx
+        .post(
+            "/profile/totp",
+            &reauth_form(&[("code", &new_code), ("totp_code", &totp::current_code(&secret))]),
+            Some(&cookie),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(fx.row("alice").await.totp_secret.as_deref(), Some(pending.as_str()));
 }
 
 #[tokio::test]
@@ -1635,7 +1705,7 @@ async fn disabling_your_own_2fa_needs_re_authentication() {
     // session is not evidence that its owner is at the keyboard, so this asks again.
     let fx = Fx::new().await;
     fx.user("alice").await;
-    fx.enable_totp("alice").await;
+    let secret = fx.enable_totp("alice").await;
     let cookie = fx.cookie(&fx.session_for("alice").await);
 
     for (body, what) in [
@@ -1644,13 +1714,24 @@ async fn disabling_your_own_2fa_needs_re_authentication() {
         (form(&[("current_password", OTHER_PW)]), "the wrong password"),
         (form(&[("totp_code", "000000")]), "a wrong code"),
         (form(&[("totp_code", "")]), "an empty code"),
+        // The factor being removed is what is asked for (§5h): a password typed for whoever holds
+        // the session must not strip it.
+        (reauth_form(&[]), "the right password alone"),
+        (reauth_form(&[("totp_code", "000000")]), "the right password with a wrong code"),
     ] {
         let res = fx.post("/profile/totp/disable", &body, Some(&cookie)).await;
         assert_eq!(res.status, StatusCode::FORBIDDEN, "{what} must not disable 2FA");
         assert!(fx.row("alice").await.has_totp(), "{what}: 2FA must still be on");
     }
-    // Control: the right password does it.
-    let res = fx.post("/profile/totp/disable", &reauth_form(&[]), Some(&cookie)).await;
+    // The page offers no password for it: a code, and a recovery code.
+    let page = fx.get("/profile", Some(&cookie)).await;
+    let card = page.body.split("/profile/totp/disable").nth(1).expect("the disable form");
+    let card = card.split("</form>").next().unwrap();
+    assert!(!card.contains("current_password") && card.contains("totp_code"), "{card}");
+    assert!(card.contains("recovery_code"), "{card}");
+    // Control: a code from the authenticator does it.
+    let body = form(&[("totp_code", &totp::current_code(&secret))]);
+    let res = fx.post("/profile/totp/disable", &body, Some(&cookie)).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert!(!fx.row("alice").await.has_totp(), "2FA is off");
 }
@@ -3675,13 +3756,14 @@ async fn the_profile_extra_section_survives_disabling_2fa() {
     // section and the sessions block included.
     let fx = Fx::with(|a| a.profile_extra(|_| async { "<section id=\"app-extra\"></section>".to_string() })).await;
     fx.user("alice").await;
-    fx.enable_totp("alice").await;
+    let secret = fx.enable_totp("alice").await;
     let cookie = fx.cookie(&fx.session_for("alice").await);
 
     let page = fx.get("/profile", Some(&cookie)).await;
     assert!(page.body.contains("app-extra"), "positive control: the profile page carries it");
 
-    let res = fx.post("/profile/totp/disable", &reauth_form(&[]), Some(&cookie)).await;
+    let body = form(&[("totp_code", &totp::current_code(&secret))]);
+    let res = fx.post("/profile/totp/disable", &body, Some(&cookie)).await;
     assert_eq!(res.status, StatusCode::OK);
     assert!(fx.row("alice").await.totp_secret.is_none(), "2FA is off");
     assert!(res.body.contains("Two-factor authentication disabled."), "{}", res.body);
@@ -4195,7 +4277,9 @@ async fn enabling_and_disabling_2fa_is_audited_and_a_refused_attempt_is_not() {
     let res = fx.post("/profile/totp/disable", &form(&[]), Some(&cookie)).await;
     assert_eq!(res.status, StatusCode::FORBIDDEN);
     assert_eq!(events.take(), vec![], "a refused disable is no event");
-    fx.post("/profile/totp/disable", &reauth_form(&[]), Some(&cookie)).await;
+    // The enrolment spent the current code, so a recovery code confirms.
+    let codes = recovery::issue(&fx.db, alice).await.expect("issue codes");
+    fx.post("/profile/totp/disable", &form(&[("recovery_code", &codes[0])]), Some(&cookie)).await;
     assert!(fx.row("alice").await.totp_secret.is_none());
     assert_eq!(events.take(), vec![("auth-profile", "alice".into(), id.clone(), off.into())]);
 
@@ -4478,7 +4562,7 @@ async fn below_the_minimum_a_session_is_restricted_to_its_profile() {
     assert!(fx.identify_token(&token).await.is_none(), "…and is no identity for the app or its gates");
     let page = fx.get("/profile", Some(&cookie)).await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(page.body.contains("second way to confirm"), "{}", page.body);
+    assert!(page.body.contains("requires a second factor"), "{}", page.body);
     assert!(!page.body.contains("API keys"), "no key section for a restricted session");
     fx.get("/login", Some(&cookie)).await.assert_redirect("/profile");
 
@@ -4735,4 +4819,32 @@ async fn the_accounts_panel_sets_a_first_password_and_no_later_one() {
         .await
         .unwrap();
     assert!(!fx.row("carol").await.is_active);
+}
+
+#[tokio::test]
+async fn password_managers_are_told_whose_password_and_code_a_form_takes() {
+    // Without an `autocomplete="username"` input, a password manager guesses the account from the text
+    // input before the password — on the enrolment page, the code — and fills the username into it.
+    let fx = Fx::new().await;
+    fx.user("alice").await;
+    let cookie = fx.cookie(&fx.session_for("alice").await);
+    let hint = r#"<input type="text" autocomplete="username" value="alice" hidden>"#;
+
+    let profile = fx.get("/profile", Some(&cookie)).await;
+    assert!(profile.body.contains(hint), "the password card names the account: {}", profile.body);
+    let setup = fx.get("/profile/totp", Some(&cookie)).await;
+    let (code, confirm) = setup.body.split_once(hint).expect("the confirm block names the account");
+    assert!(code.contains(r#"autocomplete="one-time-code""#), "the new code is marked as one");
+    assert!(confirm.contains(r#"autocomplete="current-password""#), "and the password follows the name");
+
+    // The second sign-in step names the account whose code it asks for.
+    fx.enable_totp("alice").await;
+    let res = fx.post("/login", &form(&[("username", "alice"), ("password", PW)]), None).await;
+    let pending = res.session_token(fx.auth.session_cookie_name()).unwrap();
+    let step = fx.get("/login/totp", Some(&fx.cookie(&pending))).await;
+    assert!(step.body.contains(hint), "{}", step.body);
+
+    // Control: a page with no account to name has no hint.
+    let login = fx.get("/login", None).await;
+    assert!(!login.body.contains(r#"autocomplete="username" value="#), "{}", login.body);
 }

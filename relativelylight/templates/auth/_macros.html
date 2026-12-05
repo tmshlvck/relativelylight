@@ -17,12 +17,15 @@
     submit button, the same size.
     `quiet` is for a form whose own button runs the passkey ceremony (adding a passkey): the passkey's
     challenge is carried, but no button of its own — the script answers it on that button's click,
-    and only when nothing was typed. -#}
-{%- macro reauth(prefix, r, hint, quiet = false) %}
+    and only when nothing was typed.
+    `second` is for removing or replacing the account's own TOTP (`Inner::reauth_second`): with 2FA on,
+    no password and no provider's confirmation, but a recovery code beside the code. -#}
+{%- macro reauth(prefix, r, hint, quiet = false, second = false) %}
+  {%- let strict = second && r.totp_on %}
   {%- if r.has_password || r.totp_on || r.passkey.is_some() || r.sso.is_some() %}
-  <p class="text-muted small mb-2">{{ hint }}{% if quiet && r.passkey.is_some() %} Leave it empty to confirm with your passkey.{% endif %}</p>
-  {%- call sso_confirm(r) %}{% endcall %}
-  {%- call typed(prefix, r) %}{% endcall %}
+  <p class="text-muted small mb-2">{{ hint }}{% if quiet && r.passkey.is_some() %} Leave the fields empty to confirm with your passkey.{% endif %}</p>
+  {%- if !strict %}{% call sso_confirm(r) %}{% endcall %}{% endif %}
+  {%- call typed(prefix, r, strict) %}{% endcall %}
   {%- if let Some(p) = r.passkey %}
   {%- call passkey_data(p) %}{% endcall %}
   {%- if !quiet %}
@@ -32,16 +35,26 @@
   {%- endif %}
 {%- endmacro -%}
 
-{#- A new password and its confirmation. -#}
-{%- macro new_password_fields() %}
+{#- A new password and its confirmation. `own` is false on a manager's page: the password is another
+    account's, so password managers are told not to offer to save it as the manager's own. -#}
+{%- macro new_password_fields(own = true) %}
   <div class="mb-2">
     <label class="form-label small" for="rl-new">New password</label>
-    <input class="form-control form-control-sm" id="rl-new" name="new_password" type="password" autocomplete="new-password">
+    <input class="form-control form-control-sm" id="rl-new" name="new_password" type="password" autocomplete="{% if own %}new-password{% else %}off{% endif %}">
   </div>
   <div class="mb-3">
     <label class="form-label small" for="rl-confirm">Confirm new password</label>
-    <input class="form-control form-control-sm" id="rl-confirm" name="confirm_password" type="password" autocomplete="new-password">
+    <input class="form-control form-control-sm" id="rl-confirm" name="confirm_password" type="password" autocomplete="{% if own %}new-password{% else %}off{% endif %}">
   </div>
+{%- endmacro -%}
+
+{#- The account a form's password belongs to, for password managers: without it they guess the username
+    from the nearest text input before the password, which may be a code or a label. Hidden and unnamed,
+    so it is neither shown nor submitted (the recommended pattern for a form with no username input). -#}
+{%- macro username(name) %}
+  {%- if !name.is_empty() %}
+  <input type="text" autocomplete="username" value="{{ name }}" hidden>
+  {%- endif %}
 {%- endmacro -%}
 
 {#- An SSO account's confirmation at its provider (§5h): a link there and back to this page, which
@@ -50,29 +63,39 @@
 {%- macro sso_confirm(r) %}
   {%- if let Some(s) = r.sso %}
   {%- if s.confirmed %}
-  <p class="small text-success mb-2" data-rl-sso-confirmed>Confirmed with {{ s.label }}: good for one change in the next five minutes.</p>
+  <p class="small text-success mb-2" data-rl-sso-confirmed>Confirmed with {{ s.label }}. The confirmation is valid for one change within the next five minutes.</p>
   {%- else %}
   <p class="mb-2"><a class="btn btn-outline-primary btn-sm me-2" href="{{ s.url }}">Confirm with {{ s.label }}</a>
-    <span class="text-muted small">You'll come back to this page, so do it before filling anything in.</span></p>
+    <span class="text-muted small">You will return to this page, so do this before filling in the form.</span></p>
   {%- endif %}
   {%- endif %}
 {%- endmacro -%}
 
-{#- The typed factors: the password, and a code when the account has 2FA. -#}
-{%- macro typed(prefix, r) %}
-  {%- if r.has_password %}
+{#- The typed factors: the password, and a code when the account has 2FA. `strict` (see `reauth`) drops
+    the password and adds a recovery code. -#}
+{%- macro typed(prefix, r, strict) %}
+  {%- let password = r.has_password && !strict %}
+  {%- if password %}
+  {%- call username(r.username) %}{% endcall %}
   <div class="mb-2">
-    <label class="form-label small" for="{{ prefix }}-reauth">Your current password</label>
+    <label class="form-label small" for="{{ prefix }}-reauth">Current password</label>
     <input class="form-control form-control-sm" id="{{ prefix }}-reauth" name="current_password"
            type="password" autocomplete="current-password">
   </div>
   {%- endif %}
   {%- if r.totp_on %}
   <div class="mb-2">
-    <label class="form-label small" for="{{ prefix }}-code">{% if r.has_password %}…or a code from your authenticator app{% else %}A code from your authenticator app{% endif %}</label>
+    <label class="form-label small" for="{{ prefix }}-code">{% if password %}Or a code from your authenticator app{% else %}Code from your authenticator app{% endif %}</label>
     <input class="form-control form-control-sm" id="{{ prefix }}-code" name="totp_code"
-           inputmode="numeric" autocomplete="one-time-code" placeholder="123456">
+           inputmode="numeric" autocomplete="one-time-code" spellcheck="false" placeholder="123456">
   </div>
+  {%- if strict %}
+  <div class="mb-2">
+    <label class="form-label small" for="{{ prefix }}-recovery">Or a recovery code</label>
+    <input class="form-control form-control-sm" id="{{ prefix }}-recovery" name="recovery_code"
+           autocomplete="off" spellcheck="false" placeholder="abcde-fghij">
+  </div>
+  {%- endif %}
   {%- endif %}
 {%- endmacro -%}
 

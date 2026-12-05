@@ -11,12 +11,13 @@
 {%- if let Some(provider) = v.sso %}
 {%- call m::card_start("Sign-in") %}{% endcall %}
 <p class="small mb-0">This account signs in through <strong>{{ provider }}</strong> (single sign-on).
-Its password and group memberships are managed by the identity provider.</p>
+Its password and group memberships are managed by that identity provider.</p>
 {%- call m::card_end() %}{% endcall %}
 {%- else if v.has_password %}
 {%- call m::card_start("Password") %}{% endcall %}
 <form method="post" action="/profile">
   {{ m::csrf(csrf) }}
+  {%- call m::username(v.reauth.username) %}{% endcall %}
   <div class="mb-2">
     <label class="form-label small" for="rl-current">Current password</label>
     <input class="form-control form-control-sm" id="rl-current" name="current_password" type="password" autocomplete="current-password">
@@ -30,8 +31,9 @@ Its password and group memberships are managed by the identity provider.</p>
 <p class="text-muted small">This account signs in with a passkey and has no password.</p>
 <form method="post" action="/profile">
   {{ m::csrf(csrf) }}
+  {%- call m::username(v.reauth.username) %}{% endcall %}
   {%- call m::new_password_fields() %}{% endcall %}
-  {{- m::reauth("rl-setpw", v.reauth, "Confirm it's you: a password is a new way into this account.") }}
+  {{- m::reauth("rl-setpw", v.reauth, "To add a password, confirm your identity.") }}
   <button class="btn btn-primary btn-sm" type="submit">Set password</button>
 </form>
 {%- call m::card_end() %}{% endcall %}
@@ -39,38 +41,40 @@ Its password and group memberships are managed by the identity provider.</p>
 {%- if let Some(card) = v.passkeys %}{{ card|safe }}{% endif %}
 {%- call m::card_start("Two-factor authentication") %}{% endcall %}
 {%- if v.totp_on %}
-<p class="text-muted small mb-2">On: a code from your authenticator app is asked for at sign-in.</p>
+<p class="small mb-2"><span class="badge text-bg-success me-1">On</span>
+<span class="text-muted">A code from your authenticator app is required at each sign-in.</span></p>
 <form method="post" action="/profile/totp/disable">
   {{ m::csrf(csrf) }}
-  {{- m::reauth("rl-2fa-off", v.reauth, "Turning off your second factor needs confirming: this is what stops someone who has taken over your session from removing it.") }}
-  <button class="btn btn-outline-danger btn-sm" type="submit">Disable 2FA</button>
+  {{- m::reauth("rl-2fa-off", v.reauth, "To turn off two-factor authentication, confirm with your second factor or a recovery code. Your password alone is not enough.", false, true) }}
+  <button class="btn btn-outline-danger btn-sm" type="submit">Turn off 2FA</button>
 </form>
 {%- else %}
-<p class="text-muted small mb-2">Off. Add a second factor with an authenticator app (TOTP).</p>
+<p class="small mb-2"><span class="badge text-bg-danger me-1">Off</span>
+<span class="text-muted">Protect your account with a code from an authenticator app (TOTP) at each sign-in.</span></p>
 <a class="btn btn-outline-primary btn-sm" href="/profile/totp">Set up 2FA</a>
 {%- endif %}
 {%- call m::card_end() %}{% endcall %}
 {%- if let Some(left) = v.recovery_left %}
 {#- Only with 2FA on: codes recover a second factor, so without one there is nothing for them to do. #}
 {%- call m::card_start("Recovery codes") %}{% endcall %}
-<p class="text-muted small mb-2">Single-use codes that sign you in when your authenticator isn't
-available.
-{%- if *left == 0 %} <strong>None left.</strong> If you lose your authenticator now, only an administrator can get you back in — generate a new set.
+<p class="text-muted small mb-2">One-time codes for signing in when your authenticator app is
+unavailable.
+{%- if *left == 0 %} <strong>No codes left.</strong> If you lose your authenticator now, only an administrator can restore your access. Generate a new set.
 {%- else if *left == 1 %} <strong>1 code left.</strong> Generate a new set soon.
 {%- else if *left <= 3 %} <strong>{{ left }} codes left.</strong> Generate a new set soon.
 {%- else %} {{ left }} unused codes.
-{%- endif %} Generating a set invalidates the previous one.</p>
+{%- endif %} Generating a new set invalidates the previous one.</p>
 <form method="post" action="/profile/totp/recovery">
   {{ m::csrf(csrf) }}
-  {{- m::reauth("rl-rec", v.reauth, "Confirm it's you: a new set is a new way into this account.") }}
+  {{- m::reauth("rl-rec", v.reauth, "To generate new codes, confirm your identity.") }}
   <button class="btn btn-outline-secondary btn-sm" type="submit">Generate new codes</button>
 </form>
 {%- call m::card_end() %}{% endcall %}
 {%- endif %}
 {%- call m::card_start("Other sessions") %}{% endcall %}
 {#- Other sessions only: a button that signed you out of this page too would be no use. #}
-<p class="text-muted small mb-2">Signed in somewhere you'd rather not be — a shared or lost device? Sign
-out everywhere except here.</p>
+<p class="text-muted small mb-2">Sign out of every other browser and device where this account is
+signed in, such as a shared or lost device. This session stays signed in.</p>
 <form method="post" action="/profile/sessions/revoke">
   {{ m::csrf(csrf) }}
   <button class="btn btn-outline-secondary btn-sm" type="submit">Sign out other sessions</button>

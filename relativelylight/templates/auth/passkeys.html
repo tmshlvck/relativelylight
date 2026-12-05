@@ -3,8 +3,8 @@
     carries the registration challenge, and its button runs the browser's prompt — after the passkey
     prompt that confirms it's you, when nothing was typed — then posts. #}
 {%- call m::card_start("Passkeys") %}{% endcall %}
-<p class="text-muted small mb-2">Sign in with your fingerprint, face, device PIN or a security key, with
-nothing to type and nothing a fake site can capture.
+<p class="text-muted small mb-2">Sign in with your fingerprint, face, device PIN or a security key.
+There is nothing to type, and a passkey works only on this site, so it cannot be phished.
 {%- if let Some(r) = requirement %} {{ r }}{% endif %}</p>
 {%- if !rows.is_empty() %}
 <div class="table-responsive">
@@ -14,7 +14,7 @@ nothing to type and nothing a fake site can capture.
   {%- for k in rows %}
   <tr>
     <td>{{ k.name }}
-      {%- if !k.accepted %} <span class="badge text-bg-warning">no longer accepted here</span>{% endif %}</td>
+      {%- if !k.accepted %} <span class="badge text-bg-warning">no longer accepted</span>{% endif %}</td>
     <td>{{ k.class }}</td>
     <td>{{ k.created }}</td>
     <td>{{ k.used }}</td>
@@ -37,7 +37,7 @@ nothing to type and nothing a fake site can capture.
     <input class="form-control form-control-sm" id="rl-pk-name" name="name" maxlength="128"
            placeholder="laptop, phone, YubiKey">
   </div>
-  {{- m::reauth("rl-pk-add", reauth, "Confirm it's you: a passkey is a new way into this account.", true) }}
+  {{- m::reauth("rl-pk-add", reauth, "To add a passkey, confirm your identity.", true) }}
   <input type="hidden" name="register_challenge" value="{{ reg.challenge }}">
   <input type="hidden" name="register_response" value="">
   <script type="application/json" data-rl-passkey-register>{{ reg.options|safe }}</script>
@@ -48,11 +48,11 @@ nothing to type and nothing a fake site can capture.
 {%- endif %}
 {%- if has_password && !rows.is_empty() %}
 <hr>
-<p class="small mb-2"><strong>Sign in without a password.</strong> With a passkey you don't need one.
-Removing it signs out your other sessions; you can set one again later.</p>
+<p class="small mb-2"><strong>Sign in without a password.</strong> Your passkeys are enough to sign in.
+Removing your password signs out your other sessions; you can set a new one at any time.</p>
 <form method="post" action="/profile/password/remove">
   {{ m::csrf(csrf) }}
-  {{- m::reauth("rl-pw-rm", reauth, "Confirm it's you before removing your password.") }}
+  {{- m::reauth("rl-pw-rm", reauth, "To remove your password, confirm your identity.") }}
   <button class="btn btn-outline-danger btn-sm" type="submit">Remove my password</button>
 </form>
 {%- endif %}

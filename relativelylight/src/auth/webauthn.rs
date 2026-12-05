@@ -418,7 +418,7 @@ impl Runtime {
         challenge_id: &str,
         response: &str,
     ) -> Result<entity::Model, Refusal> {
-        let refused = || Refusal::checked("Your passkey didn't confirm it's you. Try again.");
+        let refused = || Refusal::checked("Your passkey could not be verified. Try again.");
         let Ok(cred) = serde_json::from_str::<PublicKeyCredential>(response) else {
             return Err(refused());
         };
@@ -1125,7 +1125,7 @@ pub(super) async fn password_remove(
         return Ok(Redirect::to(super::PROFILE_PATH).into_response());
     }
     if passkey::count(&inner.db, cx.user.id).await == 0 {
-        let msg = "Add a passkey first: without a password it is your way to sign in.";
+        let msg = "Add a passkey before removing your password: it will be your only way to sign in.";
         return Err(cx.reply(StatusCode::CONFLICT, Err(msg)).await);
     }
     if let Err(msg) = inner.reauth(&cx.user, &cx.who, &form.reauth).await {
@@ -1156,7 +1156,7 @@ pub(super) async fn password_remove(
     };
     let event = serde_json::json!({ "password_removed": true, "sessions_revoked": true });
     inner.notify_own(&cx.who, event, &req.headers, client_ip).await;
-    let msg = "Your password is removed: you sign in with a passkey. Other sessions have been signed out.";
+    let msg = "Your password has been removed; you now sign in with a passkey. Your other sessions have been signed out.";
     Ok((jar, cx.reply(StatusCode::OK, Ok(msg)).await).into_response())
 }
 

@@ -1,11 +1,11 @@
 {%- import "auth/_macros.html" as m -%}
 {#- The API-key card (AUTH.md §5k) on the caller's /profile. #}
 {%- call m::card_start("API keys") %}{% endcall %}
-<p class="text-muted small mb-2">Keys for scripts, devices and agents calling this app's API. A key acts
-as <em>you</em>: it can do what your account can, checked on every request, and stops working when your
-access changes. It can't sign in to these pages. Revoke a key here if a device is lost.</p>
+<p class="text-muted small mb-2">API keys let scripts, devices and agents call this application's API on
+your behalf. A key has your account's permissions, checked on every request, so it loses access when you
+do. It cannot be used to sign in to these pages. Revoke a key if the device holding it is lost.</p>
 {%- if card.rows.is_empty() %}
-<p class="text-muted small">No keys yet.</p>
+<p class="text-muted small">You have no API keys.</p>
 {%- else %}
 <div class="table-responsive">
 <table class="table table-sm align-middle small">
@@ -45,7 +45,7 @@ access changes. It can't sign in to these pages. Revoke a key here if a device i
              min="1" max="36500" placeholder="never">
     </div>
   </div>
-  {{- m::reauth("rl-key", reauth, "Confirm it's you. A key is a new way into this account that doesn't ask for your second factor.") }}
+  {{- m::reauth("rl-key", reauth, "To create a key, confirm your identity. A key does not ask for your second factor, so keep it as safe as a password.") }}
   <button class="btn btn-outline-primary btn-sm" type="submit">Create key</button>
 </form>
 {%- call m::card_end() %}{% endcall %}

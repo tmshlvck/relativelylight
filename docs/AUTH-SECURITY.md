@@ -181,8 +181,8 @@ intruder entrench ask for a factor again, per request.
 
 | Route | Why |
 |---|---|
-| `POST /profile/totp/disable` | removing the second factor is step one for an intruder |
-| `POST /profile/totp` (enrol) | otherwise they enrol *their own* authenticator — which doesn't just persist access, it **locks the real user out**, since login then wants a code only they can produce |
+| `POST /profile/totp/disable` | removing the second factor is step one for an intruder; with 2FA on, it takes the factor itself (below) |
+| `POST /profile/totp` (enrol) | otherwise they enrol *their own* authenticator — which doesn't just persist access, it **locks the real user out**, since login then wants a code only they can produce; over an active 2FA, it takes the factor itself (below) |
 | `POST /profile/{id}` (reset) | sets a password without knowing the old one; every account it reaches is one the session can then log in as |
 | `POST /profile/{id}/totp/disable` | strips a victim's second factor |
 | `POST /profile/api-keys` (mint) | a key outlives the session and skips the second factor — a stolen session must not become a permanent credential |
@@ -197,6 +197,16 @@ passkey): each only removes access, and a user racing to evict an intruder shoul
 **A fresh code is preferred** when the account has 2FA: it proves presence, where a password may have
 been filled in by the browser for whoever is sitting there. A code accepted here is **spent**
 ([TOTP](#totp)), so one captured code can't wave through both a sensitive action and a login.
+
+**Removing or replacing the second factor takes the second factor.** A password is the factor most
+easily lost along with the session: phished on the same fake page, or filled in by the browser for
+whoever is sitting at it. If it could turn 2FA off, the second factor would protect a session only
+until the intruder also had the password, which is exactly the case 2FA exists for. So with 2FA on,
+those two actions ask for what is being removed: a code, a passkey, or a recovery code (the
+lost-authenticator case, [below](#recovery-codes)). An SSO account's provider confirmation does not
+count either: it proves the first factor, at the provider. Re-enrolment needs the same rule, or it
+would be the way around it. A manager's disable keeps the ordinary rule: the manager's own factor
+proves the manager, and the factor being removed is not theirs.
 
 **An SSO account confirms at its provider.** Passing it for want of a password would make a stolen
 session of an SSO administrator worth every account it could reset.
@@ -256,10 +266,13 @@ lookup: O(1), no comparison loop, and nothing whose duration depends on how far 
 match was. The hash is domain-separated by user id, so a row lifted from one account cannot be
 replayed against another.
 
-**A recovery code does not satisfy re-authentication.** It gets you *in*; it does not authorise
-entrenching. Otherwise one leaked code would be both a login *and* a licence to remove the second
-factor it just bypassed — and for re-authentication the password already covers the
-lost-authenticator case.
+**A recovery code confirms only removing or replacing the second factor.** Those two actions no
+longer accept the password ([re-authentication](#re-authentication)), so a user who lost their
+authenticator needs something else to present, and the recovery code is the stand-in for that
+authenticator. Accepting it gives a leaked code no new reach. Its holder can already sign in with
+it, and only the password is then between them and the second factor. Everywhere else it confirms
+nothing. A code gets you *in*; it does not authorise minting a key, a passkey or a fresh set of
+codes.
 
 **An empty submission is not counted**, since presenting nothing is not a failed check, and counting
 it would let a stray double-submit or a forged post grief the real user's login.

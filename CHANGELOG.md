@@ -11,6 +11,34 @@ is easy to miss in a diff.
 
 ## Unreleased
 
+### Changed (breaking)
+
+- **Turning 2FA off or replacing it takes the second factor, not the password**
+  ([AUTH.md §5h](docs/AUTH.md#5h-re-authentication-before-sensitive-changes)). With 2FA on,
+  `POST /profile/totp/disable` and a re-enrolment at `POST /profile/totp` accept a code from the
+  authenticator app, a passkey or a recovery code (spent). A password, or an SSO account's provider
+  confirmation, is refused. Otherwise a password phished along with the session, or filled in by the
+  browser, could strip the factor that stands in the intruder's way. Re-enrolment follows the same
+  rule so that it can't be used to get around it. A recovery code confirms these two actions and
+  nothing else, so a lost authenticator is still handled without a manager. Enrolment checks the new
+  authenticator's code before the confirming factor, so a mistyped code no longer spends it. A
+  manager disabling someone else's 2FA confirms with any factor of their own, as before.
+  **Upgrade:** a script that turns 2FA off by posting `current_password` posts a `totp_code` or a
+  `recovery_code` instead ([MIGRATION-0.7.md §1](docs/MIGRATION-0.7.md#1-turning-2fa-off-or-replacing-it-takes-the-second-factor)).
+
+### Changed
+
+- **Password managers are told whose password and code a form takes**
+  ([AUTH.md §5](docs/AUTH.md#5-authn--users-sessions-login-passwords)). Each password field on the
+  auth pages follows a hidden `autocomplete="username"` input naming the account. This includes the
+  confirm-it's-you blocks (`Auth::reauth_fields` too), and the second sign-in step names it as well.
+  Before, a password manager could take the nearest text input for the username: on the 2FA setup
+  page, that was the code field. A manager resetting someone else's password gets
+  `autocomplete="off"`, so the new password isn't offered for saving as the manager's own.
+- **The profile pages are reworded**, and 2FA's state is a green **On** or red **Off** badge.
+  "Disable 2FA" is now "Turn off 2FA". The confirm-it's-you hints read "To …, confirm your
+  identity.", and the password field in them is labelled "Current password".
+
 ## [0.6.0] — 2026-12-02
 
 ### Changed (breaking)

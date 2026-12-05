@@ -5,9 +5,10 @@
 <form method="post" action="/login/totp">
   {{ m::csrf(csrf) }}
   {{ m::alert(error, success) }}
+  {%- call m::username(username) %}{% endcall %}
   <div class="mb-3">
     <label class="form-label" for="rl-totp">Authentication code</label>
-    <input class="form-control" id="rl-totp" name="code" inputmode="numeric" autocomplete="one-time-code" autofocus>
+    <input class="form-control" id="rl-totp" name="code" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" autofocus>
   </div>
   <details class="mb-3">
     <summary class="small text-muted">Lost your authenticator?</summary>

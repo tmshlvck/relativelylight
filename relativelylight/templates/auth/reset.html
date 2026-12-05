@@ -2,48 +2,49 @@
 {#- A manager's page about someone else's account (AUTH.md §5): the same grid of cards as the profile.
     Every action confirms with the **manager's** factors, never the target's. #}
 <h1 class="h4 mb-1">Manage {{ t.username }}</h1>
-<p class="text-muted small mb-3">Each change here asks you to confirm it's you: it acts on someone else's
-account.</p>
+<p class="text-muted small mb-3">Each change on this page acts on another user's account, so each asks
+you to confirm your own identity.</p>
 {{ m::alert(error, success) }}
 {%- call m::cards_start() %}{% endcall %}
 {%- if let Some(provider) = t.sso %}
 {%- call m::card_start("Sign-in") %}{% endcall %}
 <p class="small mb-0">This account signs in through <strong>{{ provider }}</strong> (single sign-on).
-Its password is managed by the identity provider, and its group memberships come from the SSO
-mapping, reconciled at each login.</p>
+Its password is managed by that identity provider, and its group memberships are updated from the
+provider at each sign-in.</p>
 {%- call m::card_end() %}{% endcall %}
 {%- else %}
 {%- call m::card_start("Reset password") %}{% endcall %}
-<p class="text-muted small">Set a new password without knowing the current one; the owner is asked to
-choose their own at their next sign-in.
-{%- if !t.has_password %} The account has no password now: it signs in with a passkey.{% endif %}</p>
+<p class="text-muted small">Set a new password without the current one. The user is asked to choose
+their own at their next sign-in.
+{%- if !t.has_password %} The account currently has no password; it signs in with a passkey.{% endif %}</p>
 <form method="post" action="/profile/{{ t.id }}">
   {{ m::csrf(csrf) }}
-  {%- call m::new_password_fields() %}{% endcall %}
-  {{- m::reauth("rl-mgr-pw", reauth, "Confirm it's you: this sets a password without knowing the old one, so it's the most valuable thing a stolen session of yours could reach.") }}
+  {%- call m::new_password_fields(false) %}{% endcall %}
+  {{- m::reauth("rl-mgr-pw", reauth, "To reset this password, confirm your identity.") }}
   <button class="btn btn-primary btn-sm" type="submit">Reset password</button>
 </form>
 {%- call m::card_end() %}{% endcall %}
 {%- endif %}
 {%- call m::card_start("Two-factor authentication") %}{% endcall %}
 {%- if t.totp_on %}
-<p class="text-muted small mb-2">On. Disabling it lets {{ t.username }} sign in without it until they set it up again.</p>
+<p class="small mb-2"><span class="badge text-bg-success me-1">On</span>
+<span class="text-muted">Turning it off lets {{ t.username }} sign in without a second factor until they set it up again.</span></p>
 <form method="post" action="/profile/{{ t.id }}/totp/disable">
   {{ m::csrf(csrf) }}
-  {{- m::reauth("rl-mgr-2fa", reauth, "Confirm it's you before removing someone else's second factor.") }}
-  <button class="btn btn-outline-danger btn-sm" type="submit">Disable 2FA</button>
+  {{- m::reauth("rl-mgr-2fa", reauth, "To turn off this user's two-factor authentication, confirm your identity.") }}
+  <button class="btn btn-outline-danger btn-sm" type="submit">Turn off 2FA</button>
 </form>
 {%- else %}
-<p class="text-muted small mb-0">Off.</p>
+<p class="small mb-0"><span class="badge text-bg-danger">Off</span></p>
 {%- endif %}
 {%- call m::card_end() %}{% endcall %}
 {%- if t.passkeys > 0 %}
 {%- call m::card_start("Passkeys") %}{% endcall %}
 <p class="text-muted small mb-2">{{ t.username }} has {{ t.passkeys }} passkey{% if t.passkeys != 1 %}s{% endif %}.
-{%- if !t.has_password %} Without a password, removing them leaves the account no way in until you set one.{% endif %}</p>
+{%- if !t.has_password %} The account has no password, so removing them leaves it no way to sign in until you set one.{% endif %}</p>
 <form method="post" action="/profile/{{ t.id }}/passkeys/remove">
   {{ m::csrf(csrf) }}
-  {{- m::reauth("rl-mgr-pk", reauth, "Confirm it's you before removing someone else's passkeys.") }}
+  {{- m::reauth("rl-mgr-pk", reauth, "To remove this user's passkeys, confirm your identity.") }}
   <button class="btn btn-outline-danger btn-sm" type="submit">Remove all passkeys</button>
 </form>
 {%- call m::card_end() %}{% endcall %}
