@@ -3339,7 +3339,7 @@ dependencies = [
 
 [[package]]
 name = "relativelylight"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "argon2 0.6.0",
  "askama",
