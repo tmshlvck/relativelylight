@@ -1822,10 +1822,9 @@ impl Auth {
     /// consult and nothing to expire, which is the advantage of server-side sessions over a JWT.
     ///
     /// The built-in pages call this for you where it matters (a password change, a manager's reset).
-    /// Call it yourself when *your* code decides a user's sessions are void — you disabled the account,
-    /// an SSO group sync removed their access, or an operator hit a "force logout" button. Note that
-    /// deactivating an account (`is_active = false`) already denies every request at
-    /// [`identify`](Auth::identify), so this is about tidiness there rather than enforcement.
+    /// Call it yourself when *your* code decides a user's sessions are void — an SSO group sync removed
+    /// their access, or an operator hit a "force logout" button. Closing an account needs no call: the
+    /// `auth_user` row hook deletes its sessions when a write sets `is_active = false`.
     pub async fn revoke_sessions(&self, user_id: i32) -> u64 {
         self.inner.revoke_sessions(user_id, None).await
     }
@@ -3100,12 +3099,13 @@ async fn render_totp_setup(
     inner.page(who, &frag, req).into_response()
 }
 
-/// `Cache-Control: no-store` on every answer of [`Auth::routes`]: its pages are one account's, and some
-/// show a secret once (recovery codes, a new API key, a TOTP secret being enrolled) that no cache, and
-/// no browser's back button, should keep.
+/// `Cache-Control: no-store` on every answer of [`Auth::routes`] that doesn't set its own (the passkey
+/// script does): its pages are one account's, and some show a secret once (recovery codes, a new API
+/// key, a TOTP secret being enrolled) that no cache, and no browser's back button, should keep.
 async fn no_store(mut res: Response) -> Response {
     res.headers_mut()
-        .insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static("no-store"));
+        .entry(http::header::CACHE_CONTROL)
+        .or_insert(http::HeaderValue::from_static("no-store"));
     res
 }
 

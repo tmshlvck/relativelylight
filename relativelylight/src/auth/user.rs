@@ -155,7 +155,7 @@ impl Related<super::group::Entity> for Entity {
 /// own change and the programmatic helpers (`create_user`, `set_password`, …) clear it explicitly.
 #[async_trait::async_trait]
 impl ActiveModelBehavior for ActiveModel {
-    async fn before_save<C>(mut self, _db: &C, insert: bool) -> Result<Self, DbErr>
+    async fn before_save<C>(mut self, db: &C, insert: bool) -> Result<Self, DbErr>
     where
         C: ConnectionTrait,
     {
@@ -178,6 +178,17 @@ impl ActiveModelBehavior for ActiveModel {
         // against): an SSO or passkey-only account. Not a password written, so nothing is stamped.
         if insert && !self.password_hash.is_set() {
             self.password_hash = Set(String::new());
+        }
+        // A closed account's sessions end with it. `identify` refuses them meanwhile anyway, but kept,
+        // they would come back to life with the account: re-opening one closed because it was taken
+        // over would hand the intruder their session back.
+        use sea_orm::ActiveValue as V;
+        if let (false, V::Set(false), V::Unchanged(id) | V::Set(id)) =
+            (insert, &self.is_active, &self.id)
+        {
+            use super::session::{Column, Entity};
+            use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+            Entity::delete_many().filter(Column::UserId.eq(*id)).exec(db).await?;
         }
         Ok(self)
     }

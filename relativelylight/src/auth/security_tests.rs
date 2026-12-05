@@ -913,6 +913,21 @@ async fn auth_pages_are_never_cached() {
 }
 
 #[tokio::test]
+async fn closing_an_account_ends_its_sessions_so_reopening_it_does_not_revive_them() {
+    let fx = Fx::new().await;
+    fx.user("alice").await;
+    fx.user("bob").await;
+    let alice = fx.session_for("alice").await;
+    let bob = fx.session_for("bob").await;
+    fx.deactivate("alice").await;
+    fx.update_user("alice", |am| am.is_active = Set(true)).await;
+    assert!(fx.identify_token(&alice).await.is_none(), "the session ended with the account");
+    // Positive control: nobody else's session is touched, and an ordinary edit ends none.
+    fx.update_user("bob", |am| am.is_active = Set(true)).await;
+    assert!(fx.identify_token(&bob).await.is_some());
+}
+
+#[tokio::test]
 async fn a_closed_account_cannot_finish_its_second_step() {
     // Closed between the password and the code: the half-finished sign-in can't be completed.
     let fx = Fx::new().await;
@@ -2501,8 +2516,8 @@ async fn break_glass_reopens_a_locked_out_admin_but_refuses_sso_accounts() {
     let fx = Fx::new().await;
     fx.user("admin").await;
     fx.enable_totp("admin").await;
-    let intruder = fx.session_for("admin").await; // whoever the account is being taken back from
     fx.deactivate("admin").await; // disabled *and* holding an authenticator nobody has
+    let intruder = fx.session_for("admin").await; // whoever the account is being taken back from
 
     reset_admin_access(&fx.db, "admin", "admin", OTHER_PW).await.unwrap();
     let row = fx.row("admin").await;
@@ -3284,10 +3299,10 @@ async fn one_client_is_one_row_whether_it_arrives_mapped_or_plain() {
     assert_eq!(rows[0].ip, "203.0.113.7", "stored canonicalized");
 }
 
-/// 20 failures on `name` at once, each in its own task; whether each found the key locked.
+/// 50 failures on `name` at once, each in its own task; whether each found the key locked.
 async fn burst(usernames: &lockout::UsernameLockout, name: &'static str) -> Vec<bool> {
     let mut set = tokio::task::JoinSet::new();
-    for _ in 0..20 {
+    for _ in 0..50 {
         let u = usernames.clone();
         set.spawn(async move { u.record_failure(name).await });
     }
@@ -3297,10 +3312,10 @@ async fn burst(usernames: &lockout::UsernameLockout, name: &'static str) -> Vec<
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_failures_each_count() {
     // A burst of parallel guesses must not overwrite one another's counts: each failure is one step.
-    let fx = Fx::with_lockout(by_account(100, 900)).await;
+    let fx = Fx::with_lockout(by_account(1000, 900)).await;
     let usernames = fx.auth.username_lockout();
     burst(&usernames, "alice").await;
-    assert_eq!(fx.lockout_row("alice").await.expect("counted").failures, 20);
+    assert_eq!(fx.lockout_row("alice").await.expect("counted").failures, 50);
 
     // And the limit holds under the burst: once locked, further failures record nothing.
     let fx = Fx::with_lockout(by_account(5, 900)).await;

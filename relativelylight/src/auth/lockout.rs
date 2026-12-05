@@ -342,8 +342,8 @@ where
         let now = crate::auth::now_secs();
         let live = Expr::col(E::LAST_FAILURE_AT).gt(now - self.duration);
         let locked = || live.clone().and(Expr::col(E::FAILURES).gte(self.after as i32));
-        // Twice at most: a row inserted concurrently between our update and our insert is updated.
-        for _ in 0..2 {
+        // A few rounds at most: a row inserted concurrently since our update is updated in the next.
+        for _ in 0..3 {
             // A live count goes up by one; an expired one, a lock that ran out included, starts over.
             // `failures` is assigned first, so it reads the old `last_failure_at` on every backend.
             let bumped = E::update_many()
@@ -361,9 +361,14 @@ where
                 Ok(_) => {}
                 Err(_) => return false,
             }
-            // No row, or a locked one (left alone, so attempts can't push its expiry out).
-            if E::find_by_id(key.clone()).one(&self.db).await.ok().flatten().is_some() {
-                return false;
+            // No row, or a locked one (left alone, so attempts can't push its expiry out) — or one a
+            // concurrent first failure inserted since our update, which the next round counts on.
+            if let Some(row) = E::find_by_id(key.clone()).one(&self.db).await.ok().flatten() {
+                let (failures, last) = E::counts(&row);
+                if retry_after(failures, last, self.after, self.duration).is_some() {
+                    return false;
+                }
+                continue;
             }
             let inserted = E::insert(E::first(key.clone(), now))
                 .on_conflict_do_nothing()

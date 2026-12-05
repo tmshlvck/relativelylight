@@ -618,9 +618,11 @@ target's sessions (there is no session of theirs to spare).
 
 **On demand.** `POST /profile/sessions/revoke` — the "Sign out other sessions" button on the profile
 page — deletes the caller's other sessions and keeps the one they're using. The app-facing form is
-`Auth::revoke_sessions(user_id)`; call it when *your* code decides a user's sessions are void (you disabled the account, a group sync removed their access, an
-operator hit a force-logout). Note that `is_active = false` already denies every request at `identify`,
-so revoking there is tidiness rather than enforcement.
+`Auth::revoke_sessions(user_id)`; call it when *your* code decides a user's sessions are void (a group
+sync removed their access, an operator hit a force-logout). Closing an account needs no call: a write
+setting `is_active = false` (the panel, an `ActiveModel` update) deletes its sessions in the
+`auth_user` row hook, so re-opening it doesn't bring them back. A set-based `update_many` skips the
+hook; `identify` refuses a closed account's sessions either way.
 
 ## 5g. Password strength
 
