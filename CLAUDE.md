@@ -11,7 +11,7 @@ Start with [README.md](README.md) (features, quick start, examples) and [docs/AP
 (its security reasoning in [docs/AUTH-SECURITY.md](docs/AUTH-SECURITY.md); trying SSO by hand in
 [docs/SSO_TESTING_KEYCLOAK.md](docs/SSO_TESTING_KEYCLOAK.md)),
 [docs/TIME.md](docs/TIME.md), [docs/DATAINPUT.md](docs/DATAINPUT.md) and
-[docs/FILES.md](docs/FILES.md); what an app must get right is [docs/SECURITY.md](docs/SECURITY.md); upgrading is [docs/MIGRATION-0.6.md](docs/MIGRATION-0.6.md) (older guides
+[docs/FILES.md](docs/FILES.md); what an app must get right is [docs/SECURITY.md](docs/SECURITY.md); upgrading is [docs/MIGRATION-0.7.md](docs/MIGRATION-0.7.md) (older guides
 live in their release's tag);
 the design is [docs/DESIGN.md](docs/DESIGN.md) and open work [docs/TODO.md](docs/TODO.md).
 

@@ -63,7 +63,7 @@ URL, verified (and re-authenticated) before it's on.</sub></td>
 
 ```toml
 [dependencies]
-relativelylight = "0.6"
+relativelylight = "0.7"
 sea-orm = { version = "2.0", features = ["macros", "with-json"] }
 ```
 
@@ -164,7 +164,7 @@ cargo run -p files-example           # files in a directory: upload, preview, do
 - **[docs/TIME.md](docs/TIME.md)** — timestamps and timezones, and the `time::picker` zone selector.
 - **[docs/DATAINPUT.md](docs/DATAINPUT.md)** — the `validate` module.
 - **[docs/FILES.md](docs/FILES.md)** — uploads, downloads and the file components.
-- **[docs/MIGRATION-0.6.md](docs/MIGRATION-0.6.md)** — upgrading to 0.6 from 0.5 (older guides are in their release's tag).
+- **[docs/MIGRATION-0.7.md](docs/MIGRATION-0.7.md)** — upgrading to 0.7 from 0.6 (older guides are in their release's tag).
 - **[docs/DESIGN.md](docs/DESIGN.md)** — the design and its decisions; **[docs/TODO.md](docs/TODO.md)** — open work.
 - **[CHANGELOG.md](CHANGELOG.md)** — per-release changes.
 - **[CLAUDE.md](CLAUDE.md)** — working *on* the library.

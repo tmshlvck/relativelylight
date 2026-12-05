@@ -11,6 +11,8 @@ is easy to miss in a diff.
 
 ## Unreleased
 
+## [0.7.0] — 2026-12-05
+
 ### Changed (breaking)
 
 - **Turning 2FA off or replacing it takes the second factor, not the password**
@@ -118,7 +120,7 @@ is easy to miss in a diff.
   `Float` / `Double` columns are unchanged. **Upgrade:** a `match` on `LogicalType` gains a
   wildcard arm, and code that read a decimal column's value as a number (`as_f64()` in a validator,
   a formatter or a codec) reads its text with `parse_decimal`
-  ([MIGRATION-0.6.md §1](docs/MIGRATION-0.6.md#1-a-numeric-column-is-an-exact-decimal)).
+  ([MIGRATION-0.6.md §1](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#1-a-numeric-column-is-an-exact-decimal)).
 - **A database refusal is shown in the form** ([CRUD.md → When the database refuses a
   write](docs/CRUD.md#when-the-database-refuses-a-write)). A write from a `Form`, a `Table`'s
   dialog or the picker's create form that a unique, foreign-key or check constraint refuses (or a
@@ -130,7 +132,7 @@ is easy to miss in a diff.
   app's words, the database's message) instead of a `String`, and a `CHECK` violation is a
   `Conflict` (`409`) where it was a `500`. `Engine` itself still returns `Error::Conflict`.
   **Upgrade:** `Error::Conflict(msg)` becomes `Error::Conflict(c)` with `c.db_message`
-  ([MIGRATION-0.6.md §2](docs/MIGRATION-0.6.md#2-a-database-refusal-is-a-conflict-and-a-form-shows-it)).
+  ([MIGRATION-0.6.md §2](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#2-a-database-refusal-is-a-conflict-and-a-form-shows-it)).
 - **`MetaModel::label_columns` is removed**: a label of several columns is written as
   `label_sql` ([CRUD.md → Row labels](docs/CRUD.md#row-labels)), the same expression that labels a
   row from other tables, so there is one way to declare a label beyond one column.
@@ -138,7 +140,7 @@ is easy to miss in a diff.
   column in turn (the same order for names, unless a collation ignores the spaces). **Upgrade:**
   `label_columns(["first_name", "last_name"], " ")` becomes
   `label_sql("{self}.first_name || ' ' || {self}.last_name")`; `coalesce` a nullable column
-  ([MIGRATION-0.6.md §3](docs/MIGRATION-0.6.md#3-label_columns-is-gone-write-the-label-as-label_sql)).
+  ([MIGRATION-0.6.md §3](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#3-label_columns-is-gone-write-the-label-as-label_sql)).
 - **A gate is asked once per operation and resolves its caller once per render.**
   `Authz::authorize(op, caller: &authz::Caller)` replaces `authorize(op, headers: &HeaderMap)`. A
   render or a write builds one `Caller` and every gate it consults shares it: the built-in presets
@@ -147,14 +149,14 @@ is easy to miss in a diff.
   to resolve its caller for each write control, each linked relation and each relation input. The
   next render is a new `Caller`. **Upgrade:** a gate of your own takes `caller: &Caller<'_>`, reads
   `caller.headers()` and calls `auth.identify_caller(caller)` in place of `auth.identify(headers)`
-  ([MIGRATION-0.6.md §4](docs/MIGRATION-0.6.md#4-a-gate-is-handed-a-caller-not-the-headers)).
+  ([MIGRATION-0.6.md §4](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#4-a-gate-is-handed-a-caller-not-the-headers)).
 - **`crud::Mode` and `crud::Done` are `#[non_exhaustive]`**: each has grown with a new dialog or
   report, and will again. **Upgrade:** a `match` on either gains a wildcard arm.
 - **`MetaModel::row_label` is removed**, with `crud::RowLabel`: a label is `label_column` or
   `label_sql`, one way that the database also sorts and searches by. The default label is unchanged;
   its column is now chosen when the model is built, where it was found by calling the closure on a
   made-up row. **Upgrade:** a closure reading one column becomes `label_column(col)`, anything else
-  `label_sql(…)` ([MIGRATION-0.6.md §5](docs/MIGRATION-0.6.md#5-the-row_label-closure-is-gone)).
+  `label_sql(…)` ([MIGRATION-0.6.md §5](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#5-the-row_label-closure-is-gone)).
 - **`MetaField` and `MetaRelation` take each setting one way.** Plain settings stay fields;
   `validate`, `on_write`, `on_read`, `format_cell`, `format_view`, `option_labels`, the widget
   (`display`) and a relation's `links` / `create` / `picker_threshold` are set only through their
@@ -162,7 +164,7 @@ is easy to miss in a diff.
   read-only: `name()`, `logical_type()`, `is_pk()`, `nullable()`, and a relation's `name()`,
   `target()`, `cardinality()`. `MetaField::is_fk`, never read, is removed. **Upgrade:** assignments
   become calls, `f.validate = Some(Box::new(c))` → `f.validate(c)`
-  ([MIGRATION-0.6.md §6](docs/MIGRATION-0.6.md#6-metafield-and-metarelation-one-way-in-for-each-setting)).
+  ([MIGRATION-0.6.md §6](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#6-metafield-and-metarelation-one-way-in-for-each-setting)).
 - **Internal helpers are no longer public:** `crud::coerce`, `crud::slugify`, `crud::default_label`,
   `FieldDisplay::{tag, is_datetime, fits}` and `LogicalType::is_text`. They served the crate's own
   write path and renderer. `crud::parse_decimal` and `crud::parse_date` stay. **Upgrade:** none
@@ -174,16 +176,16 @@ is easy to miss in a diff.
 - **A relation's picker switches are named as the app's are:** `MetaRelation::links` →
   `picker_view`, `MetaRelation::create` → `picker_create`, and the same fields of `Column::Relation`.
   One name finds each setting at every level (`Engine`, `MetaModel`, `MetaRelation`). **Upgrade:**
-  rename the calls ([MIGRATION-0.6.md §6](docs/MIGRATION-0.6.md#6-metafield-and-metarelation-one-way-in-for-each-setting)).
+  rename the calls ([MIGRATION-0.6.md §6](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#6-metafield-and-metarelation-one-way-in-for-each-setting)).
 - **`Admin::table(Table)` replaces `Admin::entity` and `Admin::entity_with`**: the panel takes a
   `Table` built and configured as anywhere else. **Upgrade:** `.entity("tag")` →
   `.table(Table::new(&engine, "tag"))`, `.entity_with("post", |t| t.per_page(10))` →
   `.table(Table::new(&engine, "post").per_page(10))`
-  ([MIGRATION-0.6.md §7](docs/MIGRATION-0.6.md#7-admin-lists-a-table)).
+  ([MIGRATION-0.6.md §7](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#7-admin-lists-a-table)).
 - **`Auth::admin_group` and `Auth::admin_group_name` are removed.** They only set the default of
   `profile_managers`, which now defaults to `["admin"]` itself. **Upgrade:**
   `.admin_group("x")` → `.profile_managers(["x"])`; drop it if it was `"admin"`
-  ([MIGRATION-0.6.md §8](docs/MIGRATION-0.6.md#8-authadmin_group-is-gone-name-the-managers)).
+  ([MIGRATION-0.6.md §8](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#8-authadmin_group-is-gone-name-the-managers)).
 - **The helpers that change or read someone's credentials outside the profile pages are no longer
   public:** `recovery::{consume, remaining, clear, normalize, display, SET_SIZE}`,
   `passkey::{count, list, remove_all}` and `api_key::list`. Changing someone's credentials is
@@ -196,12 +198,12 @@ is easy to miss in a diff.
   `Option<IpAddr>`, and the unused `limits()` of both counters is gone. The two counters now share
   one implementation of their rows. **Upgrade:** `lockout.ip_after = n` →
   `.addresses(n, secs)`, `ips.locked(Some(ip))` → `ips.locked(ip)`
-  ([MIGRATION-0.6.md §9](docs/MIGRATION-0.6.md#9-lockout-is-configured-by-its-builders-iplockout-takes-an-address)).
+  ([MIGRATION-0.6.md §9](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#9-lockout-is-configured-by-its-builders-iplockout-takes-an-address)).
 - **`Auth::revoke_other_sessions`, `Auth::session_cookie_name` and
   `auth::normalize_blank_user_columns` are removed.** The profile page's "Sign out other sessions"
   does the first for the caller, the second only served it, and the third was an optional 0.2
   cleanup. **Upgrade:** `revoke_sessions(user_id)` for an app voiding sessions; three `UPDATE`s
-  for the cleanup ([MIGRATION-0.6.md §10](docs/MIGRATION-0.6.md#10-three-auth-helpers-are-gone)).
+  for the cleanup ([MIGRATION-0.6.md §10](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#10-three-auth-helpers-are-gone)).
 - **Validators and normalizers attach to a field one way.** `validate::field` (`str_field`,
   `int_field`, `str_transform`) is removed: `MetaField::validate_str` / `validate_int` were already
   the sugar over the first two, and the new `MetaField::on_write_str(n)` takes a `&str` normalizer.
@@ -209,24 +211,24 @@ is easy to miss in a diff.
   (`crud::Validator`, `WriteTransform`, `ReadTransform`, `RowValidator`) are no longer public.
   **Upgrade:** `on_write = Some(str_transform(n))` → `on_write_str(n)`,
   `validate_row = Some(Box::new(c))` → `validate_row(c)`
-  ([MIGRATION-0.6.md §6](docs/MIGRATION-0.6.md#6-metafield-and-metarelation-one-way-in-for-each-setting)).
+  ([MIGRATION-0.6.md §6](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#6-metafield-and-metarelation-one-way-in-for-each-setting)).
 - **`Auth::password_check` is folded into `Auth::password_policy`**, which takes the new
   `auth::PasswordCheck`: a `PasswordPolicy`, `None` (off) or `PasswordCheck::new(f)`. The two
   setters wrote the same setting, the last call winning. **Upgrade:**
   `.password_check(f)` → `.password_policy(PasswordCheck::new(f))`
-  ([MIGRATION-0.6.md §11](docs/MIGRATION-0.6.md#11-one-password-setting-authpassword_policy)).
+  ([MIGRATION-0.6.md §11](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#11-one-password-setting-authpassword_policy)).
 - **A delete's rows are only in `WriteEvent::before_rows`.** A single-row delete no longer repeats
   its row in `before`, and a bulk delete no longer puts `{"deleted": N}` in `after`; on every
   delete `before` and `after` are `None`, from `crud` and `auth` alike. **Upgrade:** read
   `before_rows` (and `before_rows.len()` for the count)
-  ([MIGRATION-0.6.md §12](docs/MIGRATION-0.6.md#12-a-deletes-rows-are-only-in-writeeventbefore_rows)).
+  ([MIGRATION-0.6.md §12](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#12-a-deletes-rows-are-only-in-writeeventbefore_rows)).
 - **`net` exports only `parse_nets`, and `bearer_token` is only `auth::bearer_token`.**
   `net::{canonical, canonical_net, in_nets}` are crate-private, and the second path
   `auth::api_key::bearer_token` is gone. **Upgrade:** import `auth::bearer_token`
-  ([MIGRATION-0.6.md §13](docs/MIGRATION-0.6.md#13-net-keeps-parse_nets-bearer_token-has-one-path)).
+  ([MIGRATION-0.6.md §13](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#13-net-keeps-parse_nets-bearer_token-has-one-path)).
 - **`validate::password` is removed; `Auth::check_password(password, username)` screens an app's
   own password form** with the policy given to `Auth`, a `PasswordCheck` closure included.
-  **Upgrade:** call `auth.check_password` ([MIGRATION-0.6.md §14](docs/MIGRATION-0.6.md#14-validatepassword-is-authcheck_password)).
+  **Upgrade:** call `auth.check_password` ([MIGRATION-0.6.md §14](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#14-validatepassword-is-authcheck_password)).
 
 ### Added
 
@@ -265,7 +267,7 @@ is easy to miss in a diff.
   `(author_id, publisher_id) → author_publisher`, which refuses a wrong pair from any surface.
 - **`MetaField::default_format()`** drops a field's `format_cell` and `format_view`, so it shows as
   its type does: how an app undoes a formatter a library model set, such as the credentials link on
-  the accounts panel's `id` ([MIGRATION-0.6.md §15](docs/MIGRATION-0.6.md#15-clearing-a-formatter-is-metafielddefault_format)).
+  the accounts panel's `id` ([MIGRATION-0.6.md §15](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md#15-clearing-a-formatter-is-metafielddefault_format)).
 
 ### Fixed
 
@@ -1887,6 +1889,7 @@ Renames the authorization presets to a consistent `<ReadAudience>Read<WriteAudie
 First published release: the `crud` engine + SeaORM backend, the Bootstrap/Alpine admin UI, OpenAPI and
 CSV adapters, and the `auth` module (sessions, login, TOTP 2FA, OIDC SSO, per-model gates).
 
+[0.7.0]: https://github.com/tmshlvck/relativelylight/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/tmshlvck/relativelylight/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/tmshlvck/relativelylight/compare/v0.4.3...v0.5.0
 [0.4.3]: https://github.com/tmshlvck/relativelylight/compare/v0.4.2...v0.4.3

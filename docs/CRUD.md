@@ -16,7 +16,7 @@ deliberately doesn't make.
 
 New here? **[APP.md](APP.md)** builds a whole app end to end (shell, nav bar, login, admin, your own
 pages); this document is the reference for the parts; what the app itself must get right is collected in
-[SECURITY.md](SECURITY.md). Upgrading? **[MIGRATION-0.6.md](MIGRATION-0.6.md)**.
+[SECURITY.md](SECURITY.md). Upgrading? **[MIGRATION-0.7.md](MIGRATION-0.7.md)**.
 
 - [Install & quick start](#install--quick-start)
 - [Configuring a model](#configuring-a-model) — `MetaModel` and its [entity-wide settings](#entity-wide-settings), `MetaField` and its [display formatters](#display-formatters--how-a-field-is-shown), `MetaRelation`

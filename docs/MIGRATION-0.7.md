@@ -1,8 +1,9 @@
 # Upgrading from 0.6 to 0.7
 
-Not released yet: the steps below are for what is on `main`. [CHANGELOG.md](../CHANGELOG.md) has the
-full list of changes. Upgrading from an older release, go through
-[MIGRATION-0.6.md](MIGRATION-0.6.md) first.
+Released as **0.7.0** on 2026-12-05. [CHANGELOG.md](../CHANGELOG.md) has the full list of changes.
+Upgrading from an older release, go through 0.6 first with the guides in that release's tag
+([0.6](https://github.com/tmshlvck/relativelylight/blob/v0.6.0/docs/MIGRATION-0.6.md),
+[0.5](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md)).
 
 ## 1. Turning 2FA off or replacing it takes the second factor
 

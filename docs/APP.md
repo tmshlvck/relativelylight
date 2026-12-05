@@ -6,7 +6,7 @@ workflows.
 
 The library contributes fragments and a write path. *You* own the router, the `<html>`, and every
 decision about layout. This document is the worked example of that division, using
-`relativelylight = "0.6"` (plus `features = ["sso"]` or `["passkeys"]` if you want them).
+`relativelylight = "0.7"` (plus `features = ["sso"]` or `["passkeys"]` if you want them).
 
 - [1. The skeleton](#1-the-skeleton) — one shell, one state, one layer
 - [2. The page shell and the nav bar](#2-the-page-shell-and-the-nav-bar)
@@ -547,4 +547,4 @@ Before a deployment goes out:
 - [TIME.md](TIME.md) — the timezone cookie and the picker.
 - [DATAINPUT.md](DATAINPUT.md) — validators you can call from a hand-written form.
 - [SECURITY.md](SECURITY.md) — what an app must get right, in one list.
-- [MIGRATION-0.6.md](MIGRATION-0.6.md) — upgrading an app to 0.6 from 0.5.
+- [MIGRATION-0.7.md](MIGRATION-0.7.md) — upgrading an app to 0.7 from 0.6.
