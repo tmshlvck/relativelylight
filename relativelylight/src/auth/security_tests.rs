@@ -2361,6 +2361,30 @@ async fn the_manager_route_is_not_a_way_around_your_own_current_password() {
     res.assert_redirect("/profile");
     assert!(fx.password_works("admin", PW).await, "password must be unchanged");
     assert!(!fx.password_works("admin", OTHER_PW).await);
+
+    // Nor by spelling the same id another way: the route compares the account, not the URL's text.
+    for alias in [format!("0{admin}"), format!("+{admin}")] {
+        let res = fx
+            .post(
+                &format!("/profile/{alias}"),
+                &reauth_form(&[("new_password", OTHER_PW), ("confirm_password", OTHER_PW)]),
+                Some(&cookie),
+            )
+            .await;
+        res.assert_redirect("/profile");
+        assert!(fx.password_works("admin", PW).await, "{alias}: password must be unchanged");
+    }
+    // Positive control: the same form at another account's id is a manager's reset.
+    let bob = fx.user("bob").await;
+    let res = fx
+        .post(
+            &format!("/profile/{bob}"),
+            &reauth_form(&[("new_password", OTHER_PW), ("confirm_password", OTHER_PW)]),
+            Some(&cookie),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK);
+    assert!(fx.password_works("bob", OTHER_PW).await);
 }
 
 #[tokio::test]
@@ -2926,6 +2950,40 @@ async fn the_totp_step_shares_the_accounts_bucket() {
     assert!(fx.session_row(&session[session.find('=').unwrap() + 1..]).await.unwrap().awaiting_totp);
     // And because it's one bucket, password login is locked as well.
     fx.try_login("alice").await.assert_locked_out(900);
+}
+
+#[tokio::test]
+async fn the_password_does_not_empty_the_bucket_the_code_is_guessed_against() {
+    // With the password known, re-entering it between rounds of guesses at the code must not reset
+    // the account's count: otherwise each login buys another `after - 1` guesses at 6 digits.
+    let fx = Fx::with_lockout(by_account(3, 900)).await;
+    fx.user("alice").await;
+    let secret = fx.enable_totp("alice").await;
+
+    let mut session = String::new();
+    for _ in 0..3 {
+        // A fresh password step each time, then one wrong code.
+        let res = fx.try_login("alice").await;
+        res.assert_redirect("/login/totp");
+        session = fx.cookie(&res.session_token(fx.auth.session_cookie_name()).unwrap());
+        let res = fx.post("/login/totp", &form(&[("code", "000000")]), Some(&session)).await;
+        assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+    }
+    let code = totp::current_code(&secret);
+    let res = fx.post("/login/totp", &form(&[("code", &code)]), Some(&session)).await;
+    res.assert_locked_out(900);
+
+    // Positive control: a completed sign-in does clear the account's count.
+    let fx = Fx::with_lockout(by_account(3, 900)).await;
+    fx.user("alice").await;
+    let secret = fx.enable_totp("alice").await;
+    let res = fx.try_login("alice").await;
+    let session = fx.cookie(&res.session_token(fx.auth.session_cookie_name()).unwrap());
+    fx.post("/login/totp", &form(&[("code", "000000")]), Some(&session)).await;
+    let code = totp::current_code(&secret);
+    let res = fx.post("/login/totp", &form(&[("code", &code)]), Some(&session)).await;
+    res.assert_redirect("/");
+    assert!(fx.lockout_row("alice").await.is_none(), "a completed sign-in clears the count");
 }
 
 #[tokio::test]

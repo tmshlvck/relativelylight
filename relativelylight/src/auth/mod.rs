@@ -2101,9 +2101,13 @@ async fn login_submit(
     else {
         return login_rejected(&inner, &req, jar);
     };
-    // Credentials accepted → forget this account's failures (the address's are left alone: one valid
-    // login shouldn't reset a spraying source's budget).
-    inner.usernames.clear(&form.username).await;
+    // Signed in → forget this account's failures (the address's are left alone: one valid login
+    // shouldn't reset a spraying source's budget). Not yet when a second step follows: the password
+    // alone doesn't empty the bucket the code is guessed against, or each re-entered password would
+    // buy another round of guesses at the code. That step clears it when it succeeds.
+    if !needs_totp {
+        inner.usernames.clear(&form.username).await;
+    }
     // The session cookie is set either way; while `awaiting_totp` it grants nothing until the second
     // factor is confirmed at /login/totp. The CSRF token is rotated with it (privilege change).
     let (jar, _) = with_session(&inner, jar, token);
@@ -2517,15 +2521,17 @@ async fn manager_and_target(
     let Some(who) = identity_of(inner, headers).await else {
         return Err(Redirect::to(LOGIN_PATH).into_response());
     };
-    if who.id == id {
-        return Err(Redirect::to(PROFILE_PATH).into_response());
-    }
     if !inner.can_manage_others(&who) {
         return Err((StatusCode::FORBIDDEN, "Forbidden").into_response());
     }
     let Some(target) = target_user(inner, id).await else {
         return Err((StatusCode::NOT_FOUND, "No such user").into_response());
     };
+    // Compared as the row's id, not the URL's text: `/profile/01` and `/profile/+1` parse to the same
+    // account, and a manager's own account must reach only the self-service pages, which ask more.
+    if target.id.to_string() == who.id {
+        return Err(Redirect::to(PROFILE_PATH).into_response());
+    }
     let manager =
         target_user(inner, &who.id).await.ok_or_else(|| Redirect::to(LOGIN_PATH).into_response())?;
     Ok((who, manager, target))
