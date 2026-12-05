@@ -93,8 +93,10 @@ impl<'a> RelationField<'a> {
         self.help = Some(help.into());
         self
     }
-    /// Marks the label required (`*`). Presentation only: [`read`](RelationField::read) returns what
-    /// was posted, empty or not, and the check is your handler's.
+    /// Marks the field required: a `*` on the label, and no blank choice to pick (in the `<select>`
+    /// or the picker), as a `Form` shows a required relation. Presentation only:
+    /// [`read`](RelationField::read) returns what was posted, empty or not, and the check is your
+    /// handler's.
     pub fn required(mut self, required: bool) -> Self {
         self.required = required;
         self
@@ -157,8 +159,10 @@ impl<'a> RelationField<'a> {
         let caller = Caller::new(headers);
         let rel = widgets::Relations::new(&self.slug, &caller);
         let widget: Widget =
-            widgets::relation(self.engine, &rel, &self.relation, &target, threshold, many, ids, None, None)
-                .await?;
+            widgets::relation(
+                self.engine, &rel, &self.relation, &target, threshold, many, self.required, ids, None, None,
+            )
+            .await?;
         let create = widgets::create_src(self.engine, &rel, &self.relation, &target, explicit).await;
         FieldTmpl {
             f: FieldV {

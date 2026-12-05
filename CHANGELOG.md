@@ -11,6 +11,23 @@ is easy to miss in a diff.
 
 ## Unreleased
 
+### Fixed
+
+- **A required to-one relation is marked required in forms**
+  ([CRUD.md → Required columns](docs/CRUD.md#required-columns)). A to-one that owns a NOT NULL
+  foreign key (no default) and is writable was already refused on save when missing, but its form
+  input showed no `*` and offered a blank choice that the save then refused. It now gets the `*`,
+  and its `<select>` has no blank choice, on create and edit, the same as a required field's
+  dropdown. In the picker, the `*` shows and the dialog can change the chosen row but not clear it.
+  The form and the save use one rule, published as `Column::Relation { required, .. }`.
+  `RelationField::required(true)` now also leaves out the blank choice.
+
+### Changed
+
+- **`crud::Column::Relation` gains `required`**, the rule above, for an app that renders its own
+  forms from `Engine::columns`. An app with its own `Accessor` that builds `Column::Relation` adds
+  `required: false` (or its own rule); a `match` with `..` is unaffected.
+
 ## [0.7.1] — 2026-12-05
 
 ### Added

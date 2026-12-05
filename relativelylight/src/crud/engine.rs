@@ -355,6 +355,10 @@ pub enum Column {
         /// For an owned to-one, the FK column on this entity (informational; for the UI).
         fk_column: Option<String>,
         read_only: bool,
+        /// Whether it must be given on create — a to-one that owns its foreign key, over a required
+        /// (NOT NULL, no default) column, and is writable: the rule the save refuses a missing one
+        /// by. The form marks it `*` and offers no blank choice.
+        required: bool,
         label: Option<String>,
         description: Option<String>,
         /// Whether `?sort=<name>` is accepted — i.e. whether the label shown in the cell can be

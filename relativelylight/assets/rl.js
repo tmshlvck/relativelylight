@@ -278,6 +278,7 @@
       kind: 'pick',
       field,
       many: field.dataset.rlMany === 'true',
+      required: field.dataset.rlRequired === 'true',
       chosen: selection(field),
       title: field.dataset.rlTitle,
       src: field.dataset.rlSrc,
@@ -413,13 +414,17 @@
   }
 
   // The working selection, as removable chips: how a row is dropped without finding it again in
-  // the table, and how a to-one is cleared.
+  // the table, and how a to-one is cleared — unless it is required: "nothing" is no choice there
+  // (a radio can't be unchecked, so the chip's ✕ is the only way to clear one).
   function showChips(level) {
+    const fixed = level.required && !level.many;
     const chips = level.chips;
     chips.replaceChildren();
     if (level.chosen.size === 0) chips.append(el('span', 'text-muted small', 'Nothing chosen'));
     for (const [id, label] of level.chosen) {
       const chip = el('span', 'badge text-bg-secondary d-inline-flex align-items-center gap-1', label);
+      chips.append(chip);
+      if (fixed) continue;
       const x = button('btn-close btn-close-white rl-chip-x', undefined, () => {
         level.chosen.delete(id);
         showChips(level);
@@ -427,7 +432,6 @@
       });
       x.setAttribute('aria-label', 'Remove ' + label);
       chip.append(x);
-      chips.append(chip);
     }
   }
 

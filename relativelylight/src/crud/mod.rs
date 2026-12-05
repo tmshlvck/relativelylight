@@ -94,6 +94,11 @@ mod default_sort_tests;
 #[cfg(test)]
 mod refusal_tests;
 
+/// A to-one over a NOT NULL foreign key marked required in the form (`*`, no blank, a picker that
+/// can't clear it), by the rule the save refuses a missing one by; a nullable one as the control.
+#[cfg(test)]
+mod required_relation_tests;
+
 mod ui;
 
 /// Tests for the rendered UI: render-time checks, field selection, gating, escaping, form decoding.

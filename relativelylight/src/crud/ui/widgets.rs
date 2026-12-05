@@ -149,7 +149,7 @@ pub(crate) async fn fields(
             widget,
             create,
             label: super::render::label_of(col),
-            required: matches!(col, Column::Field { required: true, .. }),
+            required: matches!(col, Column::Field { required: true, .. } | Column::Relation { required: true, .. }),
             help: help_of(col),
             error: state.field_error(&name).unwrap_or_default().to_string(),
             name,
@@ -265,7 +265,7 @@ async fn widget(
                 _ => Widget::text(value, "text"),
             })
         }
-        Column::Relation { target, cardinality, picker_threshold, .. } => {
+        Column::Relation { target, cardinality, picker_threshold, required, .. } => {
             // Rejected input is ids only; the edited row embeds `{id, label}`, so its labels are free.
             // (A create has no row to embed labels; its initial ids are looked up instead.)
             let linked = match (state.posted(name), row) {
@@ -275,7 +275,8 @@ async fn widget(
             let many = *cardinality == Cardinality::ToMany;
             let ids = relation_values(name, row, state, presets);
             let choices = presets.choices_of(name);
-            relation(engine, rel, name, target, *picker_threshold, many, ids, linked, choices).await
+            relation(engine, rel, name, target, *picker_threshold, many, *required, ids, linked, choices)
+                .await
         }
     }
 }
@@ -285,7 +286,8 @@ async fn widget(
 /// for `Form`/`Table`/`Admin`, and [`RelationField`](super::RelationField) for an app's own form.
 ///
 /// `relation` is the relation's name on `rel.slug` (what the picker's `?pick=` names), `threshold`
-/// its own `picker_threshold`; `ids` the current selection, and `linked` the same selection with
+/// its own `picker_threshold`; `required` leaves the `<select>`'s blank choice out (the picker's
+/// is left out by the field's `*`, which `_field.html` passes on); `ids` the current selection, and `linked` the same selection with
 /// labels when they're already in hand. `choices`, when the form narrowed the relation, are
 /// filters on the target (`filter[name]=value`, ANDed): only the rows matching them are offered —
 /// in the `<select>` by the same query, in the picker by the same filters in its URL — and a chosen
@@ -299,6 +301,7 @@ pub(crate) async fn relation(
     target: &str,
     threshold: Option<u64>,
     many: bool,
+    required: bool,
     ids: Vec<String>,
     linked: Option<Vec<Opt>>,
     choices: Option<&[(String, String)]>,
@@ -345,7 +348,9 @@ pub(crate) async fn relation(
     };
     let select = |options: Vec<Opt>| match many {
         true => Widget::Multi { options },
-        false => Widget::Select { options, blank: true },
+        // As a plain field's dropdown: a blank only where one would be accepted. An edited row
+        // already has a value, so a required one never needs it either.
+        false => Widget::Select { options, blank: !required },
     };
     // One capped listing answers "is it small?" — `total` counts past the cap.
     let probe = if listable { Some(engine.list(target, &query(false), true).await?) } else { None };

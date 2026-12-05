@@ -699,6 +699,13 @@ Two ways out where introspection guesses wrong:
   `ActiveModelBehavior::before_save` hook — **provided you mark it read-only**, as both examples do. An
   app that registers such an entity without doing so will start seeing `422`s on create.
 
+A to-one relation follows its foreign key. It is reported as `Column::Relation { required: true, .. }`
+when it owns that key, the key's field is `required`, and the relation is neither `read_only` nor
+`hidden`. A create without it is refused under the relation's name, and the form marks it: a `*`,
+and no blank choice in its `<select>`. In the picker, the chosen row can be changed but not cleared.
+`field("x_id").required = false` and `relation("x").read_only = true` relax it the same way as above.
+A nullable foreign key keeps its blank choice; nulling a non-nullable one is refused either way.
+
 `required` describes presence only. For "must not be blank", add `validate_str(validate::non_empty)`.
 
 **Who fills a `created_at`, then?** Not the database and not the engine — a SeaORM
@@ -924,9 +931,9 @@ pub enum Column {
     },
     Relation {
         name: String, target: String, cardinality: Cardinality,
-        fk_column: Option<String>, read_only: bool,
+        fk_column: Option<String>, read_only: bool, required: bool,
         label: Option<String>, description: Option<String>, sortable: bool,
-        links: Option<bool>, create: Option<bool>, picker_threshold: Option<u64>,
+        picker_view: Option<bool>, picker_create: Option<bool>, picker_threshold: Option<u64>,
     },
 }
 ```
@@ -1731,7 +1738,7 @@ match tags(&engine).read(&headers, &body).await {
   it sees the selection as ids, with nothing to browse, as in a `Form`. Rendering and reading change
   nothing, so they ask no other gate — **your write does**: `Engine` is ungated, so a handler writing
   through it asks `engine.decide(slug, Operation::Update, &headers)` first.
-- Other builders: `.help(..)`, `.required(true)` (the label's `*` only).
+- Other builders: `.help(..)`, `.required(true)` (the label's `*` and no blank choice; presentation only).
   `render_for` is `400` naming the problem when the entity has no relation by that name (`404` for
   an unknown entity).
 

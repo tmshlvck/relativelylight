@@ -915,7 +915,7 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
                 .iter()
                 .find(|r| r.owns_fk && r.fk_column.as_deref() == Some(f.name.as_str()))
             {
-                out.push(relation_column(r));
+                out.push(relation_column(r, self.relation_required(r)));
                 emitted.push(r.name.clone());
             } else if !f.hidden {
                 out.push(Column::Field {
@@ -945,10 +945,21 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
         }
         for r in &self.relations {
             if !r.hidden && !emitted.contains(&r.name) {
-                out.push(relation_column(r));
+                out.push(relation_column(r, self.relation_required(r)));
             }
         }
         out
+    }
+
+    /// Whether a relation must be given on create: a to-one that owns its foreign key, over a
+    /// required (NOT NULL, no default) column, that the caller may write. The **one** rule — the
+    /// save refuses its absence by it and the form marks it (`Column::Relation::required`), so the
+    /// two can't disagree.
+    fn relation_required(&self, r: &MetaRelation) -> bool {
+        !r.read_only
+            && !r.hidden
+            && r.owns_fk
+            && r.fk_column.as_ref().is_some_and(|fk| self.fields.iter().any(|f| &f.name == fk && f.required))
     }
 
     fn read_scalars(&self, full: &Value) -> Map<String, Value> {
@@ -1039,7 +1050,7 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
             // the same rule as a required scalar, named by the relation the form shows.
             let fk_field = r.fk_column.as_ref().and_then(|fk| self.fields.iter().find(|f| &f.name == fk));
             let Some(v) = obj.get(&r.name) else {
-                if is_create && r.owns_fk && fk_field.is_some_and(|f| f.required) {
+                if is_create && self.relation_required(r) {
                     errs.field(&r.name, "required");
                 }
                 continue;
@@ -1077,8 +1088,9 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
 
 /// A relation's backend-agnostic metadata. `target` is the raw table name here; `SeaAccessor::columns`
 /// maps it to the target's slug via the registry.
-fn relation_column(r: &MetaRelation) -> Column {
+fn relation_column(r: &MetaRelation, required: bool) -> Column {
     Column::Relation {
+        required,
         name: r.name.clone(),
         target: r.target.clone(),
         cardinality: r.cardinality,
