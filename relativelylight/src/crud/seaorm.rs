@@ -4,7 +4,7 @@
 use crate::crud::{RowClass, RowCtx};
 use crate::crud::engine::{
     BatchApplied,
-    coerce, default_label, slugify, Accessor, Cardinality, Column, Conflict, ConflictKind, EntityMeta,
+    coerce, default_label, slugify, LABEL_KEYS, Accessor, Cardinality, Column, Conflict, ConflictKind, EntityMeta,
     Error, ListQuery, LogicalType, Page, Result, RowItem, ValidationErrors,
 };
 use async_trait::async_trait;
@@ -127,12 +127,8 @@ fn logical_type(ct: &ColumnType) -> LogicalType {
     }
 }
 
-fn iden_name(d: &DynIden) -> String {
-    d.to_string()
-}
-
 fn first_identity_col(id: &Identity) -> String {
-    id.iter().next().map(iden_name).unwrap_or_default()
+    id.iter().next().map(DynIden::to_string).unwrap_or_default()
 }
 
 fn table_ref_name(t: &TableRef) -> String {
@@ -147,13 +143,29 @@ fn pk_column<E: EntityTrait>() -> Option<E::Column> {
     <E::PrimaryKey as Iterable>::iter().next().map(|k| k.into_column())
 }
 
+/// [`pk_column`], or the error an entity without one is.
+fn require_pk<E: EntityTrait>() -> Result<E::Column> {
+    pk_column::<E>().ok_or_else(|| Error::Backend("no primary-key column".into()))
+}
+
 fn column<E: EntityTrait>(name: &str) -> Option<E::Column> {
     <E::Column as Iterable>::iter().find(|c| c.as_str().eq_ignore_ascii_case(name))
 }
 
+/// [`column`], or the `400` a request naming no such column is.
+fn known_column<E: EntityTrait>(name: &str) -> Result<E::Column> {
+    column::<E>(name).ok_or_else(|| Error::BadRequest(format!("unknown column: {name}")))
+}
+
 fn pk_condition<E: EntityTrait>(pk: &str) -> Result<Condition> {
-    let c = pk_column::<E>().ok_or_else(|| Error::Backend("no primary-key column".into()))?;
+    let c = require_pk::<E>()?;
     Ok(Condition::all().add(c.eq(str_to_db(c.def().get_column_type(), pk))))
+}
+
+/// A condition no row meets, said outright rather than left to how a backend renders `IN ()` or
+/// `= NULL`.
+fn nothing() -> Expr {
+    Expr::cust("1 = 0")
 }
 
 /// An integer → the ORM value variant matching the column's *actual* width/signedness, so a value
@@ -296,7 +308,7 @@ fn default_label_column(fields: &[MetaField]) -> Option<String> {
             LogicalType::Text | LogicalType::Uuid | LogicalType::Enum | LogicalType::Date | LogicalType::DateTime
         )
     };
-    ["name", "title", "username", "bio", "label"]
+    LABEL_KEYS
         .into_iter()
         .find_map(|key| fields.iter().filter(text).find(|f| f.name == key).map(|f| f.name.clone()))
 }
@@ -332,8 +344,7 @@ impl<M: Serialize> Labelled<M> {
 
 /// A field's column, table-qualified (a search subquery names other tables).
 fn field_col<E: EntityTrait>(name: &str) -> Result<Expr> {
-    let c = column::<E>(name).ok_or_else(|| Error::BadRequest(format!("unknown column: {name}")))?;
-    Ok(Expr::col(c.as_column_ref()))
+    Ok(Expr::col(known_column::<E>(name)?.as_column_ref()))
 }
 
 /// `LOWER(expr) LIKE '%term%'` with the term taken literally: search's one matching rule, the same
@@ -359,9 +370,10 @@ fn as_text(expr: Expr) -> Expr {
 
 /// String (URL value) → ORM value, by column type.
 fn str_to_db(ct: &ColumnType, s: &str) -> DbValue {
+    let as_text = || DbValue::from(s.to_string());
     match logical_type(ct) {
-        LogicalType::Int => s.parse::<i64>().map(|n| int_to_db(ct, n)).unwrap_or_else(|_| DbValue::from(s.to_string())),
-        LogicalType::Float => s.parse::<f64>().map(DbValue::from).unwrap_or_else(|_| DbValue::from(s.to_string())),
+        LogicalType::Int => s.parse::<i64>().ok().map(|n| int_to_db(ct, n)).unwrap_or_else(as_text),
+        LogicalType::Float => s.parse::<f64>().ok().map(DbValue::from).unwrap_or_else(as_text),
         // A decimal as a decimal, so `filter[price]=0.30` is the number 0.3 (PostgreSQL won't compare
         // `numeric` with text). One that doesn't parse is a typed NULL — matches nothing, as a date.
         LogicalType::Decimal => DbValue::Decimal(super::engine::parse_decimal(s)),
@@ -370,15 +382,24 @@ fn str_to_db(ct: &ColumnType, s: &str) -> DbValue {
         // different type and quietly matches **nothing** — so `filter[handle]=<uuid>` returned an
         // empty listing, and a `pk_in` delete on a UUID-keyed table selected no rows. Both fail in
         // the safe direction, which is why they are easy to miss.
-        LogicalType::Uuid => s
-            .parse::<sea_orm::prelude::Uuid>()
-            .map(DbValue::from)
-            .unwrap_or_else(|_| DbValue::from(s.to_string())),
+        LogicalType::Uuid => s.parse::<sea_orm::prelude::Uuid>().ok().map(DbValue::from).unwrap_or_else(as_text),
         // A date as a date (PostgreSQL won't compare `date` with text). One that doesn't parse is a
         // typed NULL, which `=` and `>=` match nothing against — the safe direction, as for a UUID.
         LogicalType::Date => DbValue::ChronoDate(super::engine::parse_date(s)),
-        _ => DbValue::from(s.to_string()),
+        _ => as_text(),
     }
+}
+
+/// URL values → ORM values of column `c`, as [`str_to_db`] binds each.
+fn str_values(c: impl ColumnTrait, vals: &[String]) -> Vec<DbValue> {
+    let def = c.def();
+    vals.iter().map(|v| str_to_db(def.get_column_type(), v)).collect()
+}
+
+/// JSON values → ORM values of column `c`, as [`json_to_db`] binds each.
+fn json_values(c: impl ColumnTrait, vals: &[Value]) -> Vec<DbValue> {
+    let def = c.def();
+    vals.iter().map(|v| json_to_db(def.get_column_type(), v)).collect()
 }
 
 /// A junction primary-key value (int or string) → ORM value.
@@ -540,33 +561,19 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
                 let is_pk = name == pk;
                 let is_fk = fk_cols.contains(&name);
                 let def = c.def();
+                let lt = logical_type(def.get_column_type());
                 MetaField {
-                    logical_type: logical_type(def.get_column_type()),
                     options: enum_variants(def.get_column_type()),
-                    option_labels: Vec::new(),
                     // NOT NULL, nothing to fall back on, and not the key the database assigns.
                     required: !def.is_null() && def.get_column_default().is_none() && !is_pk,
                     nullable: def.is_null(),
-                    blank_is_null: true,
                     // A native date-time or time column can't be written through the engine (an
                     // instant is integer seconds, `.datetime()`; TIME.md §1), so it starts read-only:
                     // shown and sorted, never offered as an input.
-                    read_only: is_pk || logical_type(def.get_column_type()) == LogicalType::DateTime,
-                    write_only: false,
-                    create_only: false,
+                    read_only: is_pk || lt == LogicalType::DateTime,
                     hidden: is_fk,
-                    searchable: true,
                     is_pk,
-                    name,
-                    label: None,
-                    description: None,
-                    default: None,
-                    display: None,
-                    validate: None,
-                    on_write: None,
-                    on_read: None,
-                    format_cell: None,
-                    format_view: None,
+                    ..MetaField::base(name, lt)
                 }
             })
             .collect();
@@ -673,6 +680,16 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
         self.label = Some(label);
         self.declared_label = true;
         self
+    }
+
+    /// The junction behind `rel`, when it is an N:M.
+    fn nm_of(&self, rel: &MetaRelation) -> Option<&Nm> {
+        self.nm.get(&rel.name).filter(|_| rel.is_nm)
+    }
+
+    /// A raw row's own key, as its N:M junction rows hold it.
+    fn junction_key(&self, raw: &Value) -> DbValue {
+        key_to_db(raw.get(&self.pk).unwrap_or(&Value::Null))
     }
 
     /// The label a raw row (read with [`LABEL_AS`] beside it) is shown by.
@@ -929,28 +946,26 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
                 Some(c) => decimal_fits(c.def().get_column_type(), v),
                 None => Ok(v),
             });
-            match coerced.map(|v| f.normalize_blank(v)) {
+            let checked = coerced.map(|v| f.normalize_blank(v)).and_then(|norm| {
+                // An explicit `null` for a NOT NULL column is the same client error, and it is one on
+                // *update* too — nulling such a column can never succeed.
+                if f.required && norm.is_null() {
+                    return Err("required".to_string());
+                }
+                // A closed set is checked before the app's own validator, so a predicate never sees a
+                // value the column can't hold. Without this the database decided — a 500 on a real
+                // enum column, or silently-stored nonsense where the "enum" is a text column.
+                if let Some(e) = f.options_error(&norm) {
+                    return Err(e);
+                }
+                match &f.validate {
+                    Some(v) => v(&norm).map(|()| norm),
+                    None => Ok(norm),
+                }
+            });
+            match checked {
                 Err(e) => errs.field(&f.name, e),
                 Ok(norm) => {
-                    // An explicit `null` for a NOT NULL column is the same client error, and it is one on
-                    // *update* too — nulling such a column can never succeed.
-                    if f.required && norm.is_null() {
-                        errs.field(&f.name, "required");
-                        continue;
-                    }
-                    // A closed set is checked before the app's own validator, so a predicate never sees a
-                    // value the column can't hold. Without this the database decided — a 500 on a real
-                    // enum column, or silently-stored nonsense where the "enum" is a text column.
-                    if let Some(e) = f.options_error(&norm) {
-                        errs.field(&f.name, e);
-                        continue;
-                    }
-                    if let Some(v) = &f.validate {
-                        if let Err(e) = v(&norm) {
-                            errs.field(&f.name, e);
-                            continue;
-                        }
-                    }
                     let out = match &f.on_write {
                         Some(t) => t(norm),
                         None => norm,
@@ -1111,13 +1126,13 @@ where
     fn linked(&self, rel: &MetaRelation, keys: Option<&[String]>) -> Result<Expr> {
         use sea_orm::sea_query::ExprTrait;
         if keys.is_some_and(|k| k.is_empty()) {
-            return Ok(Expr::cust("1 = 0")); // an empty set allows nothing
+            return Ok(nothing()); // an empty set allows nothing
         }
         let target = self.registry.by_table(&rel.target).ok_or_else(|| {
             Error::BadRequest(format!("cannot filter by '{}': its target is not registered", rel.name))
         })?;
         // Where the links are, the column naming our row, and the one naming the target's.
-        let (from, ours, theirs) = match self.model.nm.get(&rel.name).filter(|_| rel.is_nm) {
+        let (from, ours, theirs) = match self.model.nm_of(rel) {
             Some(nm) => (nm.junction.clone(), nm.source_col.clone(), nm.target_col.clone()),
             None => (rel.target.clone(), rel.to_col.clone(), target.pk_col()),
         };
@@ -1211,7 +1226,7 @@ where
                     .and_where(contains(label.text(&rel.target), term))
                     .to_owned()
             };
-            let keys = match self.model.nm.get(&rel.name).filter(|_| rel.is_nm) {
+            let keys = match self.model.nm_of(rel) {
                 // N:M: the rows linked to a matching target.
                 Some(nm) => {
                     let link = Alias::new(&nm.junction);
@@ -1227,7 +1242,7 @@ where
             any = any.add(Expr::col((here.clone(), Alias::new(&rel.from_col))).in_subquery(keys));
         }
         if any.is_empty() {
-            any = any.add(Expr::cust("1 = 0"));
+            any = any.add(nothing());
         }
         Ok(any)
     }
@@ -1269,7 +1284,7 @@ where
                     // A value the column can't hold (a malformed date) is a typed NULL, and the query
                     // builder writes `= NULL` as `IS NULL`, which would match the rows with no date.
                     // It matches nothing, said outright.
-                    DbValue::ChronoDate(None) | DbValue::Decimal(None) => Expr::cust("1 = 0"),
+                    DbValue::ChronoDate(None) | DbValue::Decimal(None) => nothing(),
                     v => c.eq(v),
                 }
             });
@@ -1290,21 +1305,16 @@ where
                 continue;
             }
             let c = self.filter_column(name)?;
-            let def = c.def();
-            let ct = def.get_column_type();
             // An empty set allows nothing. Said outright rather than left to how a backend renders
             // `IN ()`, which is a syntax error on some and "no condition" in a careless builder.
             cond = cond.add(match values.is_empty() {
-                true => Expr::cust("1 = 0"),
-                false => c.is_in(values.iter().map(|v| str_to_db(ct, v)).collect::<Vec<DbValue>>()),
+                true => nothing(),
+                false => c.is_in(str_values(c, values)),
             });
         }
         if !q.pk_in.is_empty() {
-            let c = pk_column::<E>().ok_or_else(|| Error::Backend("no primary-key column".into()))?;
-            let def = c.def();
-            let vals: Vec<DbValue> =
-                q.pk_in.iter().map(|v| str_to_db(def.get_column_type(), v)).collect();
-            cond = cond.add(c.is_in(vals));
+            let c = require_pk::<E>()?;
+            cond = cond.add(c.is_in(str_values(c, &q.pk_in)));
         }
         Ok(cond)
     }
@@ -1373,7 +1383,7 @@ where
 
         if r.is_nm {
             let mut by_key: HashMap<String, Vec<Value>> = HashMap::new();
-            if let (Some(nm), Some(t), false) = (self.model.nm.get(&r.name), target.as_deref(), keys.is_empty()) {
+            if let (Some(nm), Some(t), false) = (self.model.nm_of(r), target.as_deref(), keys.is_empty()) {
                 by_key = self.nm_links(nm, t, &keys).await?;
             }
             return Ok(raws
@@ -1444,17 +1454,16 @@ where
     async fn nm_links(&self, nm: &Nm, target: &dyn SeaRow, keys: &[Value]) -> Result<HashMap<String, Vec<Value>>> {
         use sea_orm::sea_query::ExprTrait; // Expr's comparisons; scoped so it can't shadow serde_json's is_null
         use sea_orm::FromQueryResult;
-        let pk = pk_column::<E>().ok_or_else(|| Error::Backend("no primary-key column".into()))?;
+        let pk = require_pk::<E>()?;
         let (src, dst) = (Alias::new(&nm.source_col), Alias::new(&nm.target_col));
         // Target key (text) → the source keys (text) linked to it.
         let mut sources: HashMap<String, Vec<String>> = HashMap::new();
         let mut targets: Vec<Value> = Vec::new();
         for chunk in keys.chunks(IN_CHUNK) {
-            let vals: Vec<DbValue> = chunk.iter().map(|v| json_to_db(pk.def().get_column_type(), v)).collect();
             let pairs = Query::select()
                 .columns([src.clone(), dst.clone()])
                 .from(Alias::new(&nm.junction))
-                .and_where(Expr::col(src.clone()).is_in(vals))
+                .and_where(Expr::col(src.clone()).is_in(json_values(pk, chunk)))
                 .to_owned();
             let stmt = self.db.get_database_backend().build(&pairs);
             for pair in Value::find_by_statement(stmt).all(&self.db).await? {
@@ -1483,7 +1492,7 @@ where
     /// from the row deleted, then one inserted per id.
     async fn write_links<C: ConnectionTrait>(&self, db: &C, full: &Value, links: &[(String, Vec<Value>)]) -> Result<()> {
         use sea_orm::sea_query::ExprTrait; // Expr's comparisons; scoped so it can't shadow serde_json's is_null
-        let src = key_to_db(full.get(&self.model.pk).unwrap_or(&Value::Null));
+        let src = self.model.junction_key(full);
         for (rel, ids) in links {
             let Some(nm) = self.model.nm.get(rel) else { continue };
             db.execute(&nm.unlink(|c| c.eq(src.clone()))).await?;
@@ -1526,11 +1535,10 @@ where
         }
     }
     async fn list_in(&self, col: &str, vals: &[Value]) -> Result<Vec<Value>> {
-        let c = column::<E>(col).ok_or_else(|| Error::BadRequest(format!("unknown column: {col}")))?;
+        let c = known_column::<E>(col)?;
         let mut out = Vec::new();
         for chunk in vals.chunks(IN_CHUNK) {
-            let dbv: Vec<DbValue> = chunk.iter().map(|v| json_to_db(c.def().get_column_type(), v)).collect();
-            let mut sel = E::find().filter(c.is_in(dbv));
+            let mut sel = E::find().filter(c.is_in(json_values(c, chunk)));
             if let Some(pk) = pk_column::<E>() {
                 sel = sel.order_by(pk, Order::Asc);
             }
@@ -1542,10 +1550,9 @@ where
         let Some(label) = &self.model.label else { return Ok(()) };
         let table = &self.model.table;
         let probe = Query::select().expr(label.text(table)).from(Alias::new(table)).limit(0).to_owned();
-        match self.db.query_all(&probe).await {
-            Ok(_) => Ok(()),
-            Err(e) => Err(Error::Backend(format!("{}: its label does not run: {e}", self.model.slug))),
-        }
+        self.db.query_all(&probe).await.map(drop).map_err(|e| {
+            Error::Backend(format!("{}: its label does not run: {e}", self.model.slug))
+        })
     }
 }
 
@@ -1723,10 +1730,10 @@ where
     }
 
     async fn get(&self, pk: &str) -> Result<Option<Value>> {
-        match E::find().filter(pk_condition::<E>(pk)?).one(&self.db).await? {
-            Some(m) => Ok(Some(self.finish(&serde_json::to_value(m).unwrap()).await?)),
-            None => Ok(None),
-        }
+        let Some(m) = E::find().filter(pk_condition::<E>(pk)?).one(&self.db).await? else {
+            return Ok(None);
+        };
+        self.finish(&serde_json::to_value(m).unwrap()).await.map(Some)
     }
 
     async fn create(&self, body: &Value) -> Result<Value> {
@@ -1754,10 +1761,8 @@ where
         }
         .await
         .map_err(|e| self.refine(e))?;
-        match full {
-            Some(full) => Ok(Some(self.finish(&full).await?)),
-            None => Ok(None),
-        }
+        let Some(full) = full else { return Ok(None) };
+        self.finish(&full).await.map(Some)
     }
 
     /// One transaction for the whole batch — see [`Accessor::write_batch`] for why this can't be a loop
@@ -1815,7 +1820,7 @@ where
         // Then delete atomically: clear N:M junction rows, then the row itself.
         let txn = self.db.begin().await?;
         use sea_orm::sea_query::ExprTrait; // Expr's comparisons; scoped so it can't shadow serde_json's is_null
-        let src = key_to_db(raw.get(&self.model.pk).unwrap_or(&Value::Null));
+        let src = self.model.junction_key(&raw);
         for nm in self.model.nm.values() {
             txn.execute(&nm.unlink(|c| c.eq(src.clone()))).await?;
         }
@@ -1828,7 +1833,7 @@ where
     }
 
     async fn delete_many(&self, q: &ListQuery) -> Result<Vec<Value>> {
-        let pk_c = pk_column::<E>().ok_or_else(|| Error::Backend("no primary-key column".into()))?;
+        let pk_c = require_pk::<E>()?;
         let cond = self.build_condition(q)?;
 
         // Snapshot the rows *before* the transaction, for the same two reasons the single-row
@@ -1869,8 +1874,6 @@ where
     }
     if errs.is_empty() { Ok(()) } else { Err(Error::Validation(errs)) }
 }
-
-
 
 /// A tiny entity for the metadata tests: one NOT NULL and one nullable text column, plus a nullable
 /// int, so introspection has something to read `ColumnDef::is_null()` off.
@@ -1951,20 +1954,33 @@ mod nullable_tests {
         );
     }
 
+    /// Coerce + validate one write body (a JSON object).
+    fn write<E: EntityTrait + EntityName>(mm: &MetaModel<E>, body: Value, is_create: bool) -> Result<Prepared> {
+        mm.prepare_write(body.as_object().unwrap(), is_create)
+    }
+
     /// Coerce + normalize one write body, returning the scalars that would be written.
     fn scalars(mm: &MetaModel<thing::Entity>, body: Value) -> Vec<(String, Value)> {
-        let obj = body.as_object().unwrap().clone();
-        let (scalars, _) = mm.prepare_write(&obj, true).expect("no validation errors");
-        scalars
+        write(mm, body, true).expect("no validation errors").0
     }
 
     /// The validation errors a write would produce, for the cases that must not reach the database.
-    fn write_errors(mm: &MetaModel<thing::Entity>, body: Value, is_create: bool) -> ValidationErrors {
-        let obj = body.as_object().unwrap().clone();
-        match mm.prepare_write(&obj, is_create) {
+    fn write_errors<E: EntityTrait + EntityName>(mm: &MetaModel<E>, body: Value, is_create: bool) -> ValidationErrors {
+        match write(mm, body, is_create) {
             Err(Error::Validation(v)) => v,
             other => panic!("expected validation errors, got {:?}", other.map(|_| "ok")),
         }
+    }
+
+    /// Whether the published shape requires `field` of a caller.
+    fn published_required<E: EntityTrait + EntityName>(mm: &MetaModel<E>, field: &str) -> Vec<bool> {
+        mm.columns()
+            .iter()
+            .filter_map(|c| match c {
+                Column::Field { name, required, .. } if name == field => Some(*required),
+                _ => None,
+            })
+            .collect()
     }
 
     /// An entity with a **real** enum column, so introspection has variants to find. `db_type = "Enum"`
@@ -2029,10 +2045,7 @@ mod nullable_tests {
     #[test]
     fn a_value_outside_the_set_is_refused() {
         let mm = MetaModel::new(enum_thing::Entity);
-        let write = |body: Value| {
-            let obj = body.as_object().unwrap().clone();
-            mm.prepare_write(&obj, true)
-        };
+        let write = |body: Value| write(&mm, body, true);
 
         // A variant goes through.
         assert!(write(serde_json::json!({ "status": "review" })).is_ok());
@@ -2067,12 +2080,9 @@ mod nullable_tests {
         assert!(mm.field("name").options.is_empty(), "a text column has no set by default");
         mm.field("name").options = vec!["alpha".into(), "beta".into()];
 
-        let ok = serde_json::json!({ "name": "beta" }).as_object().unwrap().clone();
-        assert!(mm.prepare_write(&ok, true).is_ok());
-        let bad = serde_json::json!({ "name": "gamma" }).as_object().unwrap().clone();
-        let errs = write_errors(&mm, serde_json::json!({ "name": "gamma" }), true);
+        assert!(write(&mm, json!({ "name": "beta" }), true).is_ok());
+        let errs = write_errors(&mm, json!({ "name": "gamma" }), true);
         assert_eq!(errs.fields.get("name").map(String::as_str), Some("must be one of: alpha, beta"));
-        let _ = bad;
     }
 
     /// A string-backed enum the schema sees as text: `db_type = "String"`, so nothing to introspect.
@@ -2097,7 +2107,7 @@ mod nullable_tests {
         assert_eq!(mm.field("name").options, vec!["red".to_string(), "light_blue".into()]);
         let errs = write_errors(&mm, serde_json::json!({ "name": "LightBlue" }), true);
         assert_eq!(errs.fields.get("name").map(String::as_str), Some("must be one of: red, light_blue"));
-        assert!(mm.prepare_write(serde_json::json!({ "name": "light_blue" }).as_object().unwrap(), true).is_ok());
+        assert!(write(&mm, json!({ "name": "light_blue" }), true).is_ok());
     }
 
     /// An entity whose `NOT NULL` timestamp is filled by a **hook**, not by the database and not by the
@@ -2132,9 +2142,6 @@ mod nullable_tests {
 
     #[tokio::test]
     async fn a_hook_stamped_column_is_filled_even_though_the_caller_never_sends_it() {
-        use crate::authz::Open;
-        use sea_orm::{ConnectionTrait, Database, Schema};
-
         // The schema says `created_at` is required — NOT NULL, no default, not the key. That is the fact
         // introspection reads, and on its own it would make every create a 422.
         let mut mm = MetaModel::new(stamped::Entity);
@@ -2143,26 +2150,11 @@ mod nullable_tests {
         // Marking it read-only is what an app must do for a hook-filled column (both examples do), and it
         // is what exempts it: a caller has no way to supply it, so requiring it of them is nonsense.
         mm.field("created_at").read_only = true;
-        let published: Vec<bool> = mm
-            .columns()
-            .iter()
-            .filter_map(|c| match c {
-                Column::Field { name, required, .. } if name == "created_at" => Some(*required),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(published, vec![false], "not required *of the caller*");
+        assert_eq!(published_required(&mm, "created_at"), vec![false], "not required *of the caller*");
 
         // Now prove the whole chain against a real database: the engine omits the column, the hook fills
-        // it during the insert, and the row comes back stamped.
-        let db = Database::connect("sqlite::memory:").await.expect("sqlite");
-        let schema = Schema::new(db.get_database_backend());
-        let stmt = schema.create_table_from_entity(stamped::Entity);
-        db.execute(&stmt).await.expect("create table");
-
-        let mut crud = Crud::new(db.clone());
-        crud.register(mm, Open);
-        let engine = crud.into_engine();
+        // it during the insert, and the row comes back stamped. (`stamped_engine` registers this model.)
+        let (db, engine) = stamped_engine().await;
         // A create body with no `created_at` — which is how every real client writes.
         let created = engine
             .create("stamped", &serde_json::json!({ "title": "t" }))
@@ -2180,16 +2172,12 @@ mod nullable_tests {
 
         // **Forget** the `read_only` and the same create is refused: from the engine's side a hook-filled
         // column is indistinguishable from one nothing fills.
-        let bare = MetaModel::new(stamped::Entity);
-        let obj = serde_json::json!({ "title": "t" }).as_object().unwrap().clone();
-        match bare.prepare_write(&obj, true) {
-            Err(Error::Validation(v)) => assert_eq!(
-                v.fields.get("created_at").map(String::as_str),
-                Some("required"),
-                "mark a hook-filled column read_only, or it is required of the caller"
-            ),
-            other => panic!("expected a required error, got {:?}", other.map(|_| "ok")),
-        }
+        let errs = write_errors(&MetaModel::new(stamped::Entity), json!({ "title": "t" }), true);
+        assert_eq!(
+            errs.fields.get("created_at").map(String::as_str),
+            Some("required"),
+            "mark a hook-filled column read_only, or it is required of the caller"
+        );
     }
 
     /// Build a live engine over an in-memory SQLite holding the `stamped` table.
@@ -2315,13 +2303,11 @@ mod nullable_tests {
 
         // Absent on **update** is fine: that means "leave it alone", and requiring it would make a
         // partial update impossible.
-        let patch = serde_json::json!({ "nickname": "n" }).as_object().unwrap().clone();
-        assert!(mm.prepare_write(&patch, false).is_ok(), "a PATCH need not resend every column");
+        assert!(write(&mm, json!({ "nickname": "n" }), false).is_ok(), "a PATCH need not resend every column");
 
         // `required` means *present*, not non-empty: "" still satisfies a NOT NULL text column, as it did
         // before. A `non_empty` validator is how you ask for more.
-        let ok = serde_json::json!({ "name": "" }).as_object().unwrap().clone();
-        assert!(mm.prepare_write(&ok, true).is_ok(), "blank is a value; use a validator to refuse it");
+        assert!(write(&mm, json!({ "name": "" }), true).is_ok(), "blank is a value; use a validator to refuse it");
     }
 
     #[test]
@@ -2330,25 +2316,15 @@ mod nullable_tests {
         // introspection assumes the column is required.
         let mut mm = MetaModel::new(thing::Entity);
         mm.field("name").required = false;
-        let obj = serde_json::json!({ "nickname": "n" }).as_object().unwrap().clone();
-        assert!(mm.prepare_write(&obj, true).is_ok(), "opted out");
+        assert!(write(&mm, json!({ "nickname": "n" }), true).is_ok(), "opted out");
 
         // And making a field unwritable exempts it without touching `required` — which is what spares a
         // `created_at` filled by a `before_save` hook.
         let mut mm = MetaModel::new(thing::Entity);
         mm.field("name").read_only = true;
-        let obj = serde_json::json!({}).as_object().unwrap().clone();
-        assert!(mm.prepare_write(&obj, true).is_ok(), "read-only can't be required of a caller");
+        assert!(write(&mm, json!({}), true).is_ok(), "read-only can't be required of a caller");
         // …and the published flag agrees, so the form doesn't mark a field it can't fill.
-        let published: Vec<bool> = mm
-            .columns()
-            .iter()
-            .filter_map(|c| match c {
-                Column::Field { name, required, .. } if name == "name" => Some(*required),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(published, vec![false]);
+        assert_eq!(published_required(&mm, "name"), vec![false]);
     }
 
     #[test]
@@ -2417,10 +2393,8 @@ mod nullable_tests {
         );
         // …and a real value still goes through the predicate, which still rejects what it should
         // (`non_empty` treats whitespace as empty).
-        let ok = serde_json::json!({ "name": "t", "nickname": "nick" }).as_object().unwrap().clone();
-        assert!(mm.prepare_write(&ok, true).is_ok());
-        let blank = serde_json::json!({ "name": "t", "nickname": "   " }).as_object().unwrap().clone();
-        assert!(mm.prepare_write(&blank, true).is_err(), "whitespace-only is still rejected");
+        assert!(write(&mm, json!({ "name": "t", "nickname": "nick" }), true).is_ok());
+        assert!(write(&mm, json!({ "name": "t", "nickname": "   " }), true).is_err(), "whitespace-only is still rejected");
     }
 
     #[test]
@@ -2447,30 +2421,7 @@ mod tests {
     use crate::auth::verify_password;
 
     fn text_field(name: &str) -> MetaField {
-        MetaField {
-            name: name.into(),
-            logical_type: LogicalType::Text,
-            is_pk: false,
-            required: true,
-            options: Vec::new(),
-            option_labels: Vec::new(),
-            nullable: false,
-            blank_is_null: true,
-            read_only: false,
-            write_only: false,
-            create_only: false,
-            hidden: false,
-            searchable: true,
-            label: None,
-            description: None,
-            default: None,
-            display: None,
-            validate: None,
-            on_write: None,
-            on_read: None,
-            format_cell: None,
-            format_view: None,
-        }
+        MetaField { required: true, ..MetaField::base(name.into(), LogicalType::Text) }
     }
 
     #[test]

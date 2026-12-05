@@ -10,6 +10,7 @@
 //! Everything here is **typed and in-process**: `Vec<Column>` + [`Page`] go straight from the accessor
 //! to the renderer. An app that wants a JSON API writes the handlers over these same methods.
 
+use crate::authz::{Authz, Caller, Decision, Operation};
 use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::Value;
@@ -594,19 +595,19 @@ pub(crate) fn slugify(s: &str) -> String {
     }
 }
 
+/// The conventional columns a row is labelled by, in the order [`default_label`] tries them.
+pub(crate) const LABEL_KEYS: [&str; 5] = ["name", "title", "username", "bio", "label"];
+
 /// Default row label: first present conventional field, else PK.
 pub(crate) fn default_label(v: &Value) -> String {
-    for key in ["name", "title", "username", "bio", "label"] {
-        if let Some(s) = v.get(key).and_then(|x| x.as_str()) {
-            return s.to_string();
-        }
+    if let Some(s) = LABEL_KEYS.iter().find_map(|key| v.get(key).and_then(Value::as_str)) {
+        return s.to_string();
     }
     match v.get("id") {
         Some(id) => format!("#{id}"),
         None => v.to_string(),
     }
 }
-
 
 /// What a model says about the entity as a whole, beyond its [`Column`]s: where its rows have a
 /// page of the app's own, how "+ New" treats it, and a CSS class per row. Reported by
@@ -719,7 +720,7 @@ pub struct BatchApplied {
 pub struct Engine {
     accessors: BTreeMap<String, Arc<dyn Accessor>>,
     /// The authorization gate for each model, keyed by slug (set at registration; `Open` = ungated).
-    authz: BTreeMap<String, Arc<dyn crate::authz::Authz>>,
+    authz: BTreeMap<String, Arc<dyn Authz>>,
     /// Optional audit sink; fired after each committed write (see [`crate::observe`]).
     observer: Option<Arc<dyn crate::observe::WriteObserver>>,
     /// Optional CSRF checker; when set, every write must carry a valid token (see [`crate::csrf`]).
@@ -869,39 +870,23 @@ impl Engine {
         }
     }
 
-
     /// The model's gate [`Decision`](crate::authz::Decision) for `op` on this request — an unregistered
     /// slug is `Denied`. Use this over [`permits`](Engine::permits) when the difference between
     /// "log in" and "not for you" matters: `crud::Form` maps it to `401` vs `403` rather than
     /// rendering a form the caller could never submit.
-    pub async fn decide(
-        &self,
-        slug: &str,
-        op: crate::authz::Operation,
-        headers: &::http::HeaderMap,
-    ) -> crate::authz::Decision {
-        self.decide_for(slug, op, &crate::authz::Caller::new(headers)).await
+    pub async fn decide(&self, slug: &str, op: Operation, headers: &::http::HeaderMap) -> Decision {
+        self.decide_for(slug, op, &Caller::new(headers)).await
     }
 
     /// Whether the model's gate would allow `op` for this request. Used by the UI to hide write
     /// controls the caller isn't permitted; the API is the actual enforcement point.
-    pub async fn permits(
-        &self,
-        slug: &str,
-        op: crate::authz::Operation,
-        headers: &::http::HeaderMap,
-    ) -> bool {
-        matches!(self.decide(slug, op, headers).await, crate::authz::Decision::Allow)
+    pub async fn permits(&self, slug: &str, op: Operation, headers: &::http::HeaderMap) -> bool {
+        matches!(self.decide(slug, op, headers).await, Decision::Allow)
     }
 
     /// [`decide`](Engine::decide), each gate asked once per `(slug, op)` for this caller.
-    pub(crate) async fn decide_for(
-        &self,
-        slug: &str,
-        op: crate::authz::Operation,
-        caller: &crate::authz::Caller<'_>,
-    ) -> crate::authz::Decision {
-        let known = |d: &Vec<(String, crate::authz::Operation, crate::authz::Decision)>| {
+    pub(crate) async fn decide_for(&self, slug: &str, op: Operation, caller: &Caller<'_>) -> Decision {
+        let known = |d: &Vec<(String, Operation, Decision)>| {
             d.iter().find(|(s, o, _)| s == slug && *o == op).map(|(_, _, d)| *d)
         };
         if let Some(d) = known(&caller.decisions.lock().unwrap()) {
@@ -909,23 +894,18 @@ impl Engine {
         }
         let d = match self.authz.get(slug) {
             Some(gate) => gate.authorize(op, caller).await,
-            None => crate::authz::Decision::Denied,
+            None => Decision::Denied,
         };
         caller.decisions.lock().unwrap().push((slug.to_string(), op, d));
         d
     }
 
-    pub(crate) async fn permits_for(
-        &self,
-        slug: &str,
-        op: crate::authz::Operation,
-        caller: &crate::authz::Caller<'_>,
-    ) -> bool {
-        matches!(self.decide_for(slug, op, caller).await, crate::authz::Decision::Allow)
+    pub(crate) async fn permits_for(&self, slug: &str, op: Operation, caller: &Caller<'_>) -> bool {
+        matches!(self.decide_for(slug, op, caller).await, Decision::Allow)
     }
 
     /// Register an accessor and its authorization gate. Panics on a duplicate slug.
-    pub fn add(&mut self, acc: Arc<dyn Accessor>, gate: Arc<dyn crate::authz::Authz>) {
+    pub fn add(&mut self, acc: Arc<dyn Accessor>, gate: Arc<dyn Authz>) {
         let slug = acc.slug().to_string();
         if self.accessors.contains_key(&slug) {
             panic!("relativelylight: duplicate slug '{slug}' — set a distinct MetaModel.slug");
@@ -1044,7 +1024,6 @@ impl Engine {
         Ok(ids.iter().filter(|id| !found.contains(id)).cloned().collect())
     }
 }
-
 
 // ===================== HTTP error mapping =====================
 

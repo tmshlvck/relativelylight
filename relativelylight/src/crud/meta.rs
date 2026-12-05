@@ -91,6 +91,35 @@ pub struct MetaField {
 }
 
 impl MetaField {
+    /// A field with every setting at its default: not the key, `NOT NULL` but not required,
+    /// writable, shown, searchable, no hooks — what introspection starts from.
+    pub(super) fn base(name: String, logical_type: LogicalType) -> Self {
+        Self {
+            name,
+            logical_type,
+            is_pk: false,
+            nullable: false,
+            options: Vec::new(),
+            option_labels: Vec::new(),
+            required: false,
+            read_only: false,
+            write_only: false,
+            create_only: false,
+            hidden: false,
+            searchable: true,
+            label: None,
+            description: None,
+            default: None,
+            display: None,
+            blank_is_null: true,
+            validate: None,
+            on_write: None,
+            on_read: None,
+            format_cell: None,
+            format_view: None,
+        }
+    }
+
     /// The column's name.
     pub fn name(&self) -> &str {
         &self.name
@@ -471,8 +500,6 @@ pub struct MetaRelation {
 }
 
 impl MetaRelation {
-    /// A relation with every setting at its default: writable, shown, searchable, owning no FK and
-    /// joining on no column — what introspection and [`relate`](super::MetaModel::relate) start from.
     /// The relation's name.
     pub fn name(&self) -> &str {
         &self.name
@@ -488,6 +515,8 @@ impl MetaRelation {
         self.cardinality
     }
 
+    /// A relation with every setting at its default: writable, shown, searchable, owning no FK and
+    /// joining on no column — what introspection and [`relate`](super::MetaModel::relate) start from.
     pub(super) fn base(name: String, target: String, cardinality: Cardinality) -> Self {
         Self {
             name,
@@ -551,4 +580,3 @@ impl MetaRelation {
         self
     }
 }
-
