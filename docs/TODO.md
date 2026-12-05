@@ -33,12 +33,6 @@ Open work, highest impact first, and the only place for it. `- [ ]` is work to d
 
 ## auth
 
-- [ ] **0.7: remove `auth::upgrade`.** It upgrades a database from before 0.5, and no app runs one
-  any more. Removing it is breaking only at compile time: an app's SeaORM migration step that calls
-  it stays in the app for good, since the migrator refuses to run with an applied step missing.
-  MIGRATION-0.7 step: keep the step and its name, and replace the `upgrade::*` calls with the
-  statements themselves, or drop them if every database the app runs is past 0.5. (teleddns already
-  did this in 0.4.9; climb never called it.)
 - [ ] **SSO leftovers:** refresh tokens, `userinfo`, RP-initiated logout. At each release, a
   real-IdP smoke test: [SSO_TESTING_KEYCLOAK.md](SSO_TESTING_KEYCLOAK.md)'s checklist, and Google by
   hand (it re-prompts differently, AUTH.md §5b).

@@ -19,3 +19,49 @@ these. No code changes in the crate's API.
   then re-enrol with your password". They now use a second recovery code to re-enrol, or to turn
   2FA off. A user with no codes left still needs a manager (`POST /profile/{id}/totp/disable`,
   confirmed with the manager's own factor as before).
+
+## 2. `auth::upgrade` is removed
+
+It created 0.5's new `auth` tables, columns and index in a database from before 0.5. An app that
+calls it from a `sea-orm-migration` step no longer compiles.
+
+**Keep the step, and its name**: the migrator refuses to run when an applied step is missing. Then
+either:
+
+- **drop the calls**, leaving `up` empty (`Ok(())`), if every database the app runs is already past
+  0.5 — the usual case; or
+- **inline the statements**, if a pre-0.5 database may still be upgraded straight to 0.7:
+
+```rust
+use relativelylight::auth::{api_key, passkey};
+use sea_orm_migration::prelude::*;
+use sea_orm_migration::sea_orm::Schema;
+
+// inside MigrationTrait::up(&self, m: &SchemaManager)
+let schema = Schema::new(m.get_database_backend());
+for mut t in [
+    schema.create_table_from_entity(api_key::entity::Entity),
+    schema.create_table_from_entity(passkey::entity::Entity),
+    schema.create_table_from_entity(passkey::challenge::Entity),
+] {
+    m.create_table(t.if_not_exists().to_owned()).await?;
+}
+// One column per ALTER TABLE: SQLite takes no more.
+for (table, mut col) in [
+    ("auth_user", ColumnDef::new(Alias::new("passkey_handle")).string().null().to_owned()),
+    ("auth_user", ColumnDef::new(Alias::new("password_changed_at")).big_integer().null().to_owned()),
+    ("auth_user", ColumnDef::new(Alias::new("must_change_password")).boolean().not_null().default(false).to_owned()),
+    ("auth_session", ColumnDef::new(Alias::new("method")).string().not_null().default("").to_owned()),
+    ("auth_session", ColumnDef::new(Alias::new("passkey_class")).string().null().to_owned()),
+    ("auth_session", ColumnDef::new(Alias::new("reauth_until")).big_integer().null().to_owned()),
+] {
+    m.alter_table(Table::alter().table(Alias::new(table)).add_column(&mut col).to_owned()).await?;
+}
+// SQLite can't add a UNIQUE column, so the handle's uniqueness is an index.
+m.create_index(
+    Index::create().name("idx-auth_user-passkey_handle").table(Alias::new("auth_user"))
+        .col(Alias::new("passkey_handle")).unique().to_owned(),
+).await?;
+```
+
+These are the statements `auth::upgrade` returned, unchanged.

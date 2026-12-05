@@ -28,8 +28,6 @@ pub mod lockout;
 mod pages;
 /// Passkeys (WebAuthn): the credential and challenge tables, and the hardware-binding [`passkey::Class`].
 pub mod passkey;
-/// Upgrading an existing database to 0.5's schema: the new tables, columns and index.
-pub mod upgrade;
 /// The passkey ceremonies, routes and configuration (feature `passkeys`, §5l).
 #[cfg(feature = "passkeys")]
 mod webauthn;

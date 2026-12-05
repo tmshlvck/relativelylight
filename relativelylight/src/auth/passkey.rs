@@ -8,8 +8,6 @@
 //! - [`challenge`](crate::auth::passkey::challenge) — `auth_webauthn_challenge`, one row per ceremony in flight: single-use, short-lived,
 //!   pruned by [`Auth::prune`](crate::auth::Auth::prune).
 //! - `auth_user.passkey_handle` — the WebAuthn user handle, set at the account's first enrolment.
-//!
-//! Upgrading a database from before these: [`upgrade`](crate::auth::upgrade).
 //! - `auth_session.method` / `passkey_class` — how a session was authenticated.
 
 #[cfg(feature = "passkeys")]

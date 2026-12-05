@@ -949,8 +949,7 @@ key, as the session idle clock is (§5f).
 
 **Schema.** `auth_api_key`: `id`, `user_id` (FK `auth_user`, **cascade**: a key is its owner and
 goes with it), `name`, `hashed_key` (unique), `prefix`, `created_at`, `expires_at`, `last_used_at`,
-`disabled`. It is in `table_create_statements`, so `auth::migrate` creates it, and in
-`upgrade::table_create_statements` for an app upgrading with its own migrations. Expired keys are
+`disabled`. It is in `table_create_statements`, so `auth::migrate` creates it. Expired keys are
 not pruned. They stay listed as expired until their owner or an administrator deletes them.
 
 **In the accounts panel** ([§5j](#the-accounts-panel)), `api_key::meta_model()` hides the hash and
@@ -1137,9 +1136,10 @@ was last set) and `must_change_password` (someone other than the owner set it).
   shell, as `examples/adminpanel`'s navbar badge shows. Accounts with no password (SSO, passkey-only)
   are never due.
 
-**Schema.** `password_changed_at`, `must_change_password` and the session's method are among 0.5's
-upgrade statements (`auth::upgrade`,
-[MIGRATION-0.5.md](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#3-new-auth-columns-and-tables)).
+**Schema.** `password_changed_at`, `must_change_password` and the session's method are columns
+added in 0.5; a database from before then adds them as
+[MIGRATION-0.5.md](https://github.com/tmshlvck/relativelylight/blob/v0.5.0/docs/MIGRATION-0.5.md#3-new-auth-columns-and-tables)
+says.
 
 ## 6. authz — the gate
 

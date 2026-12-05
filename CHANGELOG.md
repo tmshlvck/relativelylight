@@ -26,6 +26,12 @@ is easy to miss in a diff.
   **Upgrade:** a script that turns 2FA off by posting `current_password` posts a `totp_code` or a
   `recovery_code` instead ([MIGRATION-0.7.md §1](docs/MIGRATION-0.7.md#1-turning-2fa-off-or-replacing-it-takes-the-second-factor)).
 
+- **`auth::upgrade` is removed.** It brought a database from before 0.5 up to 0.5's `auth`
+  schema, and no supported deployment needs it any more. **Upgrade:** a SeaORM migration step that
+  calls it stays, under its name (the migrator refuses to run with an applied step missing); replace
+  the `upgrade::*` calls with the statements themselves, or drop them if every database is past 0.5
+  ([MIGRATION-0.7.md §2](docs/MIGRATION-0.7.md#2-authupgrade-is-removed)).
+
 ### Changed
 
 - **Password managers are told whose password and code a form takes**
