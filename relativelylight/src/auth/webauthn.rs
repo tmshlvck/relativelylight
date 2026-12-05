@@ -14,6 +14,7 @@
 
 use super::pages::{self, PasskeyAsk, ReauthView};
 use super::{passkey, session, user, Auth, Inner};
+use crate::authz::Operation;
 use crate::middleware::RealIp;
 use axum::extract::{Form, Path, State};
 use axum::http::request::Parts;
@@ -834,11 +835,8 @@ pub(super) async fn login_begin(
     RealIp(client_ip): RealIp,
     jar: CookieJar,
     Form(form): Form<CsrfForm>,
-) -> Response {
-    let (rt, jar) = match login_opening(&inner, &req, client_ip, jar, form.csrf.as_deref()).await {
-        Ok(v) => v,
-        Err(res) => return res,
-    };
+) -> Result<Response, Response> {
+    let (rt, jar) = login_opening(&inner, &req, client_ip, jar, form.csrf.as_deref()).await?;
     let ask = match rt.begin_login(&inner).await {
         Ok(a) => a,
         Err(e) => {
@@ -846,7 +844,7 @@ pub(super) async fn login_begin(
                 .report("auth-login", "passkey challenge", &e, client_ip)
                 .await;
             let page = super::login_page(&inner, &req, jar, Some("Could not start a passkey sign-in."));
-            return (StatusCode::INTERNAL_SERVER_ERROR, page).into_response();
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, page).into_response());
         }
     };
     // The script on the login page asks for JSON so the prompt opens on the same click: the challenge
@@ -859,12 +857,8 @@ pub(super) async fn login_begin(
             "options": options,
             "action": "/login/passkey/finish",
         });
-        return (
-            [(header::CACHE_CONTROL, "no-store")],
-            [(header::CONTENT_TYPE, "application/json")],
-            body.to_string(),
-        )
-            .into_response();
+        let json = [(header::CONTENT_TYPE, "application/json")];
+        return Ok(([(header::CACHE_CONTROL, "no-store")], json, body.to_string()).into_response());
     }
     let (token, jar) = super::csrf_token(&inner, &req.headers, jar);
     let page = pages::passkey_ceremony_html(&pages::Ceremony {
@@ -872,7 +866,7 @@ pub(super) async fn login_begin(
         ask: &ask,
         csrf: &token,
     });
-    (jar, Html((inner.login_shell)(&page, &req))).into_response()
+    Ok((jar, Html((inner.login_shell)(&page, &req))).into_response())
 }
 
 /// `POST /login/passkey/finish` — verify the answer and sign the account in: fully, or to the TOTP step
@@ -884,11 +878,8 @@ pub(super) async fn login_finish(
     RealIp(client_ip): RealIp,
     jar: CookieJar,
     Form(form): Form<CeremonyForm>,
-) -> Response {
-    let (rt, jar) = match login_opening(&inner, &req, client_ip, jar, form.csrf.as_deref()).await {
-        Ok(v) => v,
-        Err(res) => return res,
-    };
+) -> Result<Response, Response> {
+    let (rt, jar) = login_opening(&inner, &req, client_ip, jar, form.csrf.as_deref()).await?;
     const NOT_IN: &str = "That passkey didn't sign you in.";
     let refused = match rt.finish_login(&inner, &form.passkey_challenge, &form.passkey_response).await {
         Ok(v) => Ok(v),
@@ -908,7 +899,7 @@ pub(super) async fn login_finish(
     let (account, row) = match refused {
         Ok(v) => v,
         Err((status, msg)) => {
-            return (status, super::login_page(&inner, &req, jar, Some(&msg))).into_response()
+            return Err((status, super::login_page(&inner, &req, jar, Some(&msg))).into_response())
         }
     };
     let (method, class) = (session::Method::Passkey, Some(row.class()));
@@ -917,10 +908,10 @@ pub(super) async fn login_finish(
             .await;
     let Some((token, to)) = opened else {
         let page = super::login_page(&inner, &req, jar, Some(NOT_IN));
-        return (StatusCode::UNAUTHORIZED, page).into_response();
+        return Err((StatusCode::UNAUTHORIZED, page).into_response());
     };
     let (jar, _) = super::with_session(&inner, jar, token);
-    (jar, Redirect::to(&to)).into_response()
+    Ok((jar, Redirect::to(&to)).into_response())
 }
 
 /// `POST /login/totp/passkey` — the passkey as the **second factor** after a password: the same brakes
@@ -947,10 +938,8 @@ pub(super) async fn second_factor_finish(
         return Redirect::to("/login/totp").into_response();
     }
     if let Some(retry) = inner.locked_out(&account.username, client_ip).await {
-        let (token, jar) = super::csrf_token(&inner, headers, jar);
         let msg = super::lockout_message(retry);
-        let page =
-            super::second_step_page(&inner, &pending, &account, Some(&msg), &token, &req).await;
+        let (jar, page) = super::second_step_page(&inner, &pending, &account, Some(&msg), &req, jar).await;
         return super::too_many_attempts(retry, jar, page);
     }
     let purpose = Purpose::SecondFactor;
@@ -969,10 +958,9 @@ pub(super) async fn second_factor_finish(
             if refusal.checked {
                 inner.record_failure(&account.username, client_ip).await;
             }
-            let (token, jar) = super::csrf_token(&inner, headers, jar);
             let msg = Some(refusal.message.as_str());
-            let page = super::second_step_page(&inner, &pending, &account, msg, &token, &req).await;
-            return (StatusCode::UNAUTHORIZED, jar, page).into_response();
+            let page = super::second_step_page(&inner, &pending, &account, msg, &req, jar).await;
+            return (StatusCode::UNAUTHORIZED, page).into_response();
         }
     };
     let method = session::Method::PasswordPasskey;
@@ -1007,9 +995,7 @@ pub(super) async fn add(
     if cx.user.is_sso() {
         return Ok(Redirect::to(super::PROFILE_PATH).into_response()); // SSO: the IdP's factors
     }
-    if let Err(msg) = inner.reauth(&cx.user, &cx.who, &form.reauth).await {
-        return Err(cx.reply(StatusCode::FORBIDDEN, Err(&msg)).await);
-    }
+    cx.reauth(&form.reauth).await?;
     if form.register_response.trim().is_empty() {
         // The page's script fills the answer in. None means no script ran: JavaScript is off, or the
         // browser holds an older copy of the script than this page needs.
@@ -1029,24 +1015,9 @@ pub(super) async fn add(
         Ok(row) => row,
         Err(msg) => return Err(cx.reply(StatusCode::BAD_REQUEST, Err(&msg)).await),
     };
-    inner
-        .notify_event(super::Event {
-            source: "auth-profile",
-            op: crate::authz::Operation::Create,
-            actor: &cx.who.username,
-            entity: "auth_passkey",
-            key: Some(row.id.to_string()),
-            before: None,
-            after: Some(describe(&row)),
-            headers: &req.headers,
-            client_ip,
-        })
-        .await;
+    cx.notify_row(Operation::Create, "auth_passkey", row.id, describe(&row), client_ip).await;
     // The session just proved the passkey: it steps up (§5m), so a restricted session becomes usable.
-    let factor = super::Factor::Passkey(row.class());
-    let (jar, csrf) = super::step_up(&inner, &req.headers, jar, cx.csrf.clone(), factor).await;
-    cx.csrf = csrf;
-    cx.who = super::refreshed(&inner, &req, &jar, cx.who).await;
+    let jar = cx.step_up(jar, super::Factor::Passkey(row.class())).await;
     if let Some(user) = super::target_user(&inner, &cx.who.id).await {
         cx.user = user;
     }
@@ -1090,19 +1061,7 @@ pub(super) async fn remove(
         .map(|r| r.rows_affected)
         .unwrap_or(0);
     if gone == 1 {
-        inner
-            .notify_event(super::Event {
-                source: "auth-profile",
-                op: crate::authz::Operation::Delete,
-                actor: &cx.who.username,
-                entity: "auth_passkey",
-                key: Some(row.id.to_string()),
-                before: Some(describe(&row)),
-                after: None,
-                headers: &req.headers,
-                client_ip,
-            })
-            .await;
+        cx.notify_row(Operation::Delete, "auth_passkey", row.id, describe(&row), client_ip).await;
     }
     let msg = format!("Passkey “{}” removed.", row.name);
     Ok(cx.reply(StatusCode::OK, Ok(&msg)).await)
@@ -1128,9 +1087,7 @@ pub(super) async fn password_remove(
         let msg = "Add a passkey before removing your password: it will be your only way to sign in.";
         return Err(cx.reply(StatusCode::CONFLICT, Err(msg)).await);
     }
-    if let Err(msg) = inner.reauth(&cx.user, &cx.who, &form.reauth).await {
-        return Err(cx.reply(StatusCode::FORBIDDEN, Err(&msg)).await);
-    }
+    cx.reauth(&form.reauth).await?;
     let mut am: user::ActiveModel = cx.user.clone().into();
     am.password_hash = Set(String::new());
     am.must_change_password = Set(false);
@@ -1142,20 +1099,8 @@ pub(super) async fn password_remove(
             return Err(cx.reply(StatusCode::INTERNAL_SERVER_ERROR, Err(msg)).await);
         }
     }
-    let method = super::current_session(&inner, &req.headers)
-        .await
-        .and_then(|s| s.method())
-        .unwrap_or(session::Method::Passkey);
-    let jar = match super::resession(&inner, cx.user.id, method).await {
-        Some(token) => {
-            let (jar, csrf) = super::with_session(&inner, jar, token);
-            cx.csrf = csrf;
-            jar
-        }
-        None => jar,
-    };
-    let event = serde_json::json!({ "password_removed": true, "sessions_revoked": true });
-    inner.notify_own(&cx.who, event, &req.headers, client_ip).await;
+    let (jar, _) = cx.resession(jar, session::Method::Passkey).await;
+    cx.notify(serde_json::json!({ "password_removed": true, "sessions_revoked": true }), client_ip).await;
     let msg = "Your password has been removed; you now sign in with a passkey. Your other sessions have been signed out.";
     Ok((jar, cx.reply(StatusCode::OK, Ok(msg)).await).into_response())
 }

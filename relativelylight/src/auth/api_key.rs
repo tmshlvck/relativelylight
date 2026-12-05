@@ -16,6 +16,7 @@
 //! before moving onto this one keep working.
 
 use super::{Auth, Identity, Inner};
+use crate::authz::Operation;
 use axum::extract::{Form, Path, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
@@ -484,9 +485,7 @@ pub(super) async fn mint_submit(
         let msg = "Add the second factor this site needs before creating an API key.";
         return Err(cx.reply(StatusCode::FORBIDDEN, Err(msg)).await);
     }
-    if let Err(msg) = inner.reauth(&cx.user, &cx.who, &form.reauth).await {
-        return Err(cx.reply(StatusCode::FORBIDDEN, Err(&msg)).await);
-    }
+    cx.reauth(&form.reauth).await?;
     let now = super::now_secs();
     let fields =
         clean_name(&form.name).and_then(|n| clean_expiry(&form.expires_days, now).map(|e| (n, e)));
@@ -503,19 +502,7 @@ pub(super) async fn mint_submit(
         }
     };
     // Never the key or its hash: an audit table is readable, and a credential in it would be a leak.
-    inner
-        .notify_event(super::Event {
-            source: "auth-profile",
-            op: crate::authz::Operation::Create,
-            actor: &cx.who.username,
-            entity: "auth_api_key",
-            key: Some(key.id.to_string()),
-            before: None,
-            after: Some(describe(&key)),
-            headers: &req.headers,
-            client_ip,
-        })
-        .await;
+    cx.notify_row(Operation::Create, "auth_api_key", key.id, describe(&key), client_ip).await;
     let frag = super::pages::api_key_minted_html(&key.name, &raw);
     Ok(inner.page(&cx.who, &frag, &req).into_response())
 }
@@ -541,19 +528,7 @@ pub(super) async fn revoke_submit(
     };
     match gone {
         Ok(Some(key)) => {
-            inner
-                .notify_event(super::Event {
-                    source: "auth-profile",
-                    op: crate::authz::Operation::Delete,
-                    actor: &cx.who.username,
-                    entity: "auth_api_key",
-                    key: Some(key.id.to_string()),
-                    before: Some(describe(&key)),
-                    after: None,
-                    headers: &req.headers,
-                    client_ip,
-                })
-                .await;
+            cx.notify_row(Operation::Delete, "auth_api_key", key.id, describe(&key), client_ip).await;
             let msg = format!("Key “{}” revoked.", key.name);
             Ok(cx.reply(StatusCode::OK, Ok(&msg)).await)
         }

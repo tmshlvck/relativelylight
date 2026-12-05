@@ -65,7 +65,7 @@ use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use pages::*;
 use crate::authz::{Authz, Caller, Decision, Operation};
 use crate::middleware::RealIp;
-use sea_orm::sea_query::TableCreateStatement;
+use sea_orm::sea_query::{Expr, TableCreateStatement};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr,
     EntityTrait, IntoActiveModel, QueryFilter, Schema, Set,
@@ -492,6 +492,11 @@ async fn user_by_name(db: &DatabaseConnection, username: &str) -> Result<Option<
     user::Entity::find().filter(user::Column::Username.eq(username)).one(db).await
 }
 
+/// The group named `name`, matched exactly.
+async fn group_by_name(db: &DatabaseConnection, name: &str) -> Result<Option<group::Model>, DbErr> {
+    group::Entity::find().filter(group::Column::Name.eq(name)).one(db).await
+}
+
 fn no_such_user(username: &str) -> DbErr {
     DbErr::Custom(format!("no such user: {username}"))
 }
@@ -500,7 +505,7 @@ fn no_such_user(username: &str) -> DbErr {
 /// (e.g. a hard-coded constant or a config value — the admin/superadmin group).
 pub async fn ensure_group(db: &DatabaseConnection, name: &str) -> Result<i32, DbErr> {
     valid_group_name(name).map_err(DbErr::Custom)?;
-    if let Some(g) = group::Entity::find().filter(group::Column::Name.eq(name)).one(db).await? {
+    if let Some(g) = group_by_name(db, name).await? {
         return Ok(g.id);
     }
     let g = group::ActiveModel { name: Set(name.to_string()), ..Default::default() }.insert(db).await?;
@@ -527,9 +532,7 @@ pub async fn remove_from_group(
     let Some(user) = user_by_name(db, username).await? else {
         return Ok(());
     };
-    let Some(group) =
-        group::Entity::find().filter(group::Column::Name.eq(group_name)).one(db).await?
-    else {
+    let Some(group) = group_by_name(db, group_name).await? else {
         return Ok(());
     };
     user_group::Entity::delete_by_id((user.id, group.id)).exec(db).await?;
@@ -767,7 +770,7 @@ impl Inner {
     #[cfg(feature = "sso")]
     pub(crate) async fn record_sso_confirmation(&self, token: &str) -> Result<(), DbErr> {
         session::Entity::update_many()
-            .col_expr(session::Column::ReauthUntil, sea_orm::sea_query::Expr::value(now_secs() + SSO_CONFIRM_SECS))
+            .col_expr(session::Column::ReauthUntil, Expr::value(now_secs() + SSO_CONFIRM_SECS))
             .filter(session::Column::Id.eq(token))
             .exec(&self.db)
             .await?;
@@ -791,7 +794,7 @@ impl Inner {
     async fn spend_sso_confirmation(&self, who: &Identity) -> bool {
         let Some(SessionRef(token)) = &who.session else { return false };
         session::Entity::update_many()
-            .col_expr(session::Column::ReauthUntil, sea_orm::sea_query::Expr::value(Option::<i64>::None))
+            .col_expr(session::Column::ReauthUntil, Expr::value(Option::<i64>::None))
             .filter(session::Column::Id.eq(token.as_str()))
             .filter(session::Column::ReauthUntil.gte(now_secs()))
             .exec(&self.db)
@@ -817,12 +820,6 @@ impl Inner {
     async fn record_failure(&self, username: &str, ip: std::net::IpAddr) {
         self.usernames.record_failure(username).await;
         self.ips.record_failure(ip).await;
-    }
-
-    /// Whether a new password is strong enough, per the configured policy (`None` when checking is
-    /// switched off). The username is passed as context so a password containing it is refused.
-    fn password_error(&self, password: &str, username: &str) -> Option<String> {
-        self.password_check.error(password, username)
     }
 
     /// Re-authenticate the holder of `user` with any factor the account has: its password, a fresh TOTP
@@ -959,19 +956,15 @@ impl Inner {
     }
 
     /// The passkey half of [`reauth`](Inner::reauth).
-    #[cfg(feature = "passkeys")]
     async fn reauth_passkey(&self, user: &user::Model, proof: &ReauthInput) -> Result<(), String> {
-        let Some(rt) = self.passkeys.clone() else {
-            return Err("Passkeys are not enabled on this site.".into());
-        };
-        let (challenge, response) = (&proof.passkey_challenge, &proof.passkey_response);
-        let purpose = webauthn::Purpose::Reauth;
-        let checked = rt.verify_user(self, user, purpose, challenge, response).await;
-        checked.map(|_| ()).map_err(|r| r.message)
-    }
-
-    #[cfg(not(feature = "passkeys"))]
-    async fn reauth_passkey(&self, _user: &user::Model, _proof: &ReauthInput) -> Result<(), String> {
+        #[cfg(feature = "passkeys")]
+        if let Some(rt) = self.passkeys.clone() {
+            let (challenge, response) = (&proof.passkey_challenge, &proof.passkey_response);
+            let purpose = webauthn::Purpose::Reauth;
+            let checked = rt.verify_user(self, user, purpose, challenge, response).await;
+            return checked.map(|_| ()).map_err(|r| r.message);
+        }
+        let _ = (user, proof);
         Err("Passkeys are not enabled on this site.".into())
     }
 
@@ -1001,14 +994,13 @@ impl Inner {
         }
     }
 
-    #[cfg(feature = "passkeys")]
+    /// A fresh passkey challenge for `user` to confirm it's you with, when they have a passkey.
     async fn passkey_ask(&self, user: &user::Model) -> Option<PasskeyAsk> {
-        let rt = self.passkeys.clone()?;
-        rt.ask_user(self, user, webauthn::Purpose::Reauth).await
-    }
-
-    #[cfg(not(feature = "passkeys"))]
-    async fn passkey_ask(&self, _user: &user::Model) -> Option<PasskeyAsk> {
+        #[cfg(feature = "passkeys")]
+        if let Some(rt) = self.passkeys.clone() {
+            return rt.ask_user(self, user, webauthn::Purpose::Reauth).await;
+        }
+        let _ = user;
         None
     }
 
@@ -1144,7 +1136,7 @@ impl Inner {
         // Best-effort and racy on purpose: two concurrent requests writing the same near-identical
         // timestamp is harmless, and a lost update just means the next request tries again.
         let _ = session::Entity::update_many()
-            .col_expr(session::Column::LastSeenAt, sea_orm::sea_query::Expr::value(now))
+            .col_expr(session::Column::LastSeenAt, Expr::value(now))
             .filter(session::Column::Id.eq(session.id.clone()))
             .exec(&self.db)
             .await;
@@ -1173,15 +1165,9 @@ impl Inner {
         csrf
     }
 
-    /// The groups that may reset *other* users' passwords: the configured manager groups, defaulting
-    /// to the admin group.
-    fn manager_groups(&self) -> &[String] {
-        &self.profile_managers
-    }
-
     /// Whether `who` may manage *someone else's* profile (i.e. is in a manager group).
     fn can_manage_others(&self, who: &Identity) -> bool {
-        who.in_any_group(self.manager_groups())
+        who.in_any_group(&self.profile_managers)
     }
 
     /// A page in the app's profile shell, handed the request so the shell can render its chrome.
@@ -1208,7 +1194,6 @@ impl Inner {
     }
 
     /// The passkeys card, when passkeys are on and the account isn't SSO.
-    #[cfg(feature = "passkeys")]
     async fn passkeys_card(
         &self,
         user: &user::Model,
@@ -1216,18 +1201,11 @@ impl Inner {
         csrf: &str,
         headers: &HeaderMap,
     ) -> Option<String> {
-        let rt = self.passkeys.clone().filter(|_| !user.is_sso())?;
-        Some(rt.card_html(self, user, reauth, csrf, headers).await)
-    }
-
-    #[cfg(not(feature = "passkeys"))]
-    async fn passkeys_card(
-        &self,
-        _user: &user::Model,
-        _reauth: &ReauthView,
-        _csrf: &str,
-        _headers: &HeaderMap,
-    ) -> Option<String> {
+        #[cfg(feature = "passkeys")]
+        if let Some(rt) = self.passkeys.clone().filter(|_| !user.is_sso()) {
+            return Some(rt.card_html(self, user, reauth, csrf, headers).await);
+        }
+        let _ = (user, reauth, csrf, headers);
         None
     }
 
@@ -1256,17 +1234,6 @@ impl Inner {
             client_ip,
         })
         .await;
-    }
-
-    /// Audit a change the caller made to their own account (`auth-profile` on their `auth_user` row).
-    async fn notify_own(
-        &self,
-        who: &Identity,
-        after: serde_json::Value,
-        headers: &HeaderMap,
-        client_ip: std::net::IpAddr,
-    ) {
-        self.notify("auth-profile", &who.username, "auth_user", Some(who.id.clone()), after, headers, client_ip).await;
     }
 
     /// Fire the audit observer with any operation — a create, an update or a single-row delete, whose
@@ -1406,9 +1373,9 @@ async fn complete_login(
 /// can reset it in the same write that removes the secret.
 async fn stamp_login(db: &DatabaseConnection, user_id: i32, totp_step: Option<i64>) {
     let mut q = user::Entity::update_many()
-        .col_expr(user::Column::LastLoginAt, sea_orm::sea_query::Expr::value(now_secs()));
+        .col_expr(user::Column::LastLoginAt, Expr::value(now_secs()));
     if let Some(step) = totp_step {
-        q = q.col_expr(user::Column::TotpLastStep, sea_orm::sea_query::Expr::value(step));
+        q = q.col_expr(user::Column::TotpLastStep, Expr::value(step));
     }
     let _ = q.filter(user::Column::Id.eq(user_id)).exec(db).await;
 }
@@ -1949,11 +1916,6 @@ impl Auth {
 /// several times (its shell, each component it renders); without this grace each would be a write.
 const IDLE_REFRESH_GRACE: i64 = 60;
 
-async fn identity_from(inner: &Inner, token: &str) -> Option<Identity> {
-    let (who, _, restricted) = resolve(inner, token).await?;
-    (!restricted).then_some(who)
-}
-
 /// A live session's caller: their identity, their row, and whether the session is **restricted**
 /// (below [`Auth::min_level`]) — usable only on the caller's own profile, to add the factor it lacks.
 async fn resolve(inner: &Inner, token: &str) -> Option<(Identity, user::Model, bool)> {
@@ -2005,7 +1967,7 @@ async fn verify_credentials(
 }
 
 /// Create a session row and return its token. `awaiting_totp` marks it half-authenticated (password
-/// ok, TOTP pending) — [`identity_from`] rejects such sessions until the code is confirmed. `method`
+/// ok, TOTP pending) — [`resolve`] rejects such sessions until the code is confirmed. `method`
 /// records how it was authenticated so far, and `class` the class of the passkey involved, if any.
 async fn create_session(
     inner: &Inner,
@@ -2161,12 +2123,8 @@ async fn login_totp_form(
     req: Parts,
     jar: CookieJar,
 ) -> Response {
-    let headers = &req.headers;
-    match pending_totp_user(&inner, headers).await {
-        Some((session, user)) => {
-            let (token, jar) = csrf_token(&inner, headers, jar);
-            (jar, second_step_page(&inner, &session, &user, None, &token, &req).await).into_response()
-        }
+    match pending_totp_user(&inner, &req.headers).await {
+        Some((session, user)) => second_step_page(&inner, &session, &user, None, &req, jar).await.into_response(),
         None => Redirect::to(LOGIN_PATH).into_response(),
     }
 }
@@ -2174,20 +2132,23 @@ async fn login_totp_form(
 /// The second-step page (`/login/totp`) for a pending session: the TOTP code (with recovery codes) when
 /// the account has TOTP, and its passkey when passkeys are a second factor here and the first step was
 /// the password. After a passkey sign-in only TOTP is offered: a passkey can't be its own second factor.
+/// Returned with the jar carrying the CSRF token its forms were rendered with.
 async fn second_step_page(
     inner: &Inner,
     session: &session::Model,
     user: &user::Model,
     error: Option<&str>,
-    csrf: &str,
     req: &Parts,
-) -> Html<String> {
+    jar: CookieJar,
+) -> (CookieJar, Html<String>) {
+    let (csrf, jar) = csrf_token(inner, &req.headers, jar);
     let after_password = session.method() == Some(session::Method::Password);
     let passkey = match after_password {
         true => inner.second_factor_ask(user).await,
         false => None,
     };
-    Html((inner.login_shell)(&totp_login_html(error, csrf, &user.username, user.has_totp(), passkey.as_ref()), req))
+    let page = totp_login_html(error, &csrf, &user.username, user.has_totp(), passkey.as_ref());
+    (jar, Html((inner.login_shell)(&page, req)))
 }
 
 #[derive(serde::Deserialize)]
@@ -2240,13 +2201,7 @@ async fn login_totp_submit(
         return Redirect::to(LOGIN_PATH).into_response();
     };
     // The second-step page again, with `msg`.
-    let again = |jar: CookieJar, msg: &str| {
-        let (inner, session, user, req, msg) = (&inner, &session, &user, &req, msg.to_string());
-        async move {
-            let (token, jar) = csrf_token(inner, &req.headers, jar);
-            (jar, second_step_page(inner, session, user, Some(&msg), &token, req).await)
-        }
-    };
+    let again = |jar, msg| second_step_page(&inner, &session, &user, Some(msg), &req, jar);
     // The second factor shares the account's login bucket: password guessing and code guessing are the
     // same account being attacked, and 6 digits deserve the tighter of the two brakes.
     if let Some(retry) = inner.locked_out(&user.username, client_ip).await {
@@ -2304,8 +2259,7 @@ async fn login_totp_submit(
 
 /// Resolve the half-authenticated session (password ok, TOTP pending) and its user from the cookie.
 async fn pending_totp_user(inner: &Inner, headers: &HeaderMap) -> Option<(session::Model, user::Model)> {
-    let token = session_token(inner, headers)?;
-    let session = session::Entity::find_by_id(token).one(&inner.db).await.ok()??;
+    let session = current_session(inner, headers).await?;
     if !session.awaiting_totp || session.expires_at < now_secs() {
         return None;
     }
@@ -2371,10 +2325,12 @@ async fn current_session(inner: &Inner, headers: &HeaderMap) -> Option<session::
     session::Entity::find_by_id(token).one(&inner.db).await.ok()?
 }
 
-/// Resolve the caller from the request cookie ([`Auth::identify`] is this, for the app).
+/// Resolve the caller from the request cookie ([`Auth::identify`] is this, for the app). A restricted
+/// session is no identity.
 async fn identity_of(inner: &Inner, headers: &HeaderMap) -> Option<Identity> {
     let token = session_token(inner, headers)?;
-    identity_from(inner, &token).await
+    let (who, _, restricted) = resolve(inner, &token).await?;
+    (!restricted).then_some(who)
 }
 
 /// A self-service `POST`'s caller, once [`self_post`] let them through: who they are, their row, the
@@ -2396,6 +2352,77 @@ impl SelfCtx<'_> {
         let page = profile_page(self.inner, &self.who, &self.user, error, success, &self.csrf, self.req);
         (status, page.await).into_response()
     }
+
+    /// Re-authenticate the caller with the factor their form submitted (§5h). `Err` is their profile
+    /// again with the refusal, `403`.
+    async fn reauth(&self, proof: &ReauthInput) -> Result<(), Response> {
+        match self.inner.reauth(&self.user, &self.who, proof).await {
+            Ok(()) => Ok(()),
+            Err(msg) => Err(self.reply(StatusCode::FORBIDDEN, Err(&msg)).await),
+        }
+    }
+
+    /// Audit a change the caller made to their own account (`auth-profile` on their `auth_user` row).
+    async fn notify(&self, after: serde_json::Value, client_ip: std::net::IpAddr) {
+        let (who, key) = (&self.who.username, Some(self.who.id.clone()));
+        self.inner.notify("auth-profile", who, "auth_user", key, after, &self.req.headers, client_ip).await;
+    }
+
+    /// Audit the caller creating or deleting a row of their own (`auth-profile`): `row` describes it —
+    /// the row made by a `Create`, or the row gone by a `Delete`. Never put a secret in it.
+    async fn notify_row(
+        &self,
+        op: Operation,
+        entity: &str,
+        key: i32,
+        row: serde_json::Value,
+        client_ip: std::net::IpAddr,
+    ) {
+        let (before, after) = match op {
+            Operation::Delete => (Some(row), None),
+            _ => (None, Some(row)),
+        };
+        let ev = Event {
+            source: "auth-profile",
+            op,
+            actor: &self.who.username,
+            entity,
+            key: Some(key.to_string()),
+            before,
+            after,
+            headers: &self.req.headers,
+            client_ip,
+        };
+        self.inner.notify_event(ev).await;
+    }
+
+    /// The caller enrolled `factor` in this very session: [`step_up`] the session, and render from the
+    /// stronger one (`csrf` and `who` follow it). Returns the jar carrying the new cookies.
+    async fn step_up(&mut self, jar: CookieJar, factor: Factor) -> CookieJar {
+        let (jar, csrf) = step_up(self.inner, &self.req.headers, jar, self.csrf.clone(), factor).await;
+        self.csrf = csrf;
+        let headers = headers_with_session(&self.req.headers, &jar, &self.inner.cookie_name);
+        if let Some((who, _)) = signed_in(self.inner, &headers).await {
+            self.who = who;
+        }
+        jar
+    }
+
+    /// The caller's password just changed (or went): give them one fresh session and delete the rest
+    /// ([`resession`]), keeping the method their session was authenticated with (`fallback` for a row
+    /// that doesn't say). `csrf` follows the new cookie. Returns the jar, and whether it rotated.
+    async fn resession(&mut self, jar: CookieJar, fallback: session::Method) -> (CookieJar, bool) {
+        let current = current_session(self.inner, &self.req.headers).await;
+        let method = current.and_then(|s| s.method()).unwrap_or(fallback);
+        match resession(self.inner, self.user.id, method).await {
+            Some(token) => {
+                let (jar, csrf) = with_session(self.inner, jar, token);
+                self.csrf = csrf;
+                (jar, true)
+            }
+            None => (jar, false),
+        }
+    }
 }
 
 /// A manager `POST`'s caller, once [`manager_post`] let them through: the manager's identity and row
@@ -2416,6 +2443,14 @@ impl ManagerCtx<'_> {
         let (inner, who, req) = (self.inner, &self.who, self.req);
         let page = manager_page(inner, who, &self.manager, &self.target, error, success, &self.csrf, req);
         (status, page.await).into_response()
+    }
+
+    /// Re-authenticate the **manager** with their own factor (§5h), as [`SelfCtx::reauth`].
+    async fn reauth(&self, proof: &ReauthInput) -> Result<(), Response> {
+        match self.inner.reauth(&self.manager, &self.who, proof).await {
+            Ok(()) => Ok(()),
+            Err(msg) => Err(self.reply(StatusCode::FORBIDDEN, Err(&msg)).await),
+        }
     }
 
     /// Audit a change to the target's account (`auth-admin` on its `auth_user` row), naming the manager
@@ -2521,7 +2556,6 @@ async fn profile_submit(
     Form(form): Form<ChangeForm>,
 ) -> Result<Response, Response> {
     let mut cx = self_post(&inner, &req, form.csrf.as_deref()).await?;
-    let headers = &req.headers;
     if cx.user.is_sso() {
         return Ok(Redirect::to(PROFILE_PATH).into_response()); // SSO: password managed by the IdP
     }
@@ -2556,22 +2590,14 @@ async fn profile_submit(
     // leaves that someone else logged in — the cookie outlives the credential that produced it.
     // The rendered form must carry whichever token the response's cookie ends up holding, or the next
     // post fails its own double-submit check.
-    let method = current_session(&inner, headers)
-        .await
-        .and_then(|s| s.method())
-        .unwrap_or(session::Method::Password);
-    let (msg, jar) = match resession(&inner, cx.user.id, method).await {
-        Some(token) => {
-            let (jar, csrf) = with_session(&inner, jar, token);
-            cx.csrf = csrf;
-            ("Your password has been changed. Any other sessions have been signed out.", jar)
-        }
+    let (jar, rotated) = cx.resession(jar, session::Method::Password).await;
+    let msg = match rotated {
+        true => "Your password has been changed. Any other sessions have been signed out.",
         // The password *did* change, so don't claim otherwise; the caller's session simply wasn't
         // rotated. Their old cookie still works, which is no worse than before.
-        None => ("Your password has been changed.", jar),
+        false => "Your password has been changed.",
     };
-    let event = serde_json::json!({ "password_changed": true, "sessions_revoked": true });
-    inner.notify_own(&cx.who, event, headers, client_ip).await;
+    cx.notify(serde_json::json!({ "password_changed": true, "sessions_revoked": true }), client_ip).await;
     Ok((jar, cx.reply(StatusCode::OK, Ok(msg)).await).into_response())
 }
 
@@ -2646,9 +2672,7 @@ async fn manage_submit(
     }
     // Then the manager re-authenticates with their own factor (§5h): a reset is the most valuable
     // thing a stolen manager session can reach.
-    if let Err(msg) = inner.reauth(&cx.manager, &cx.who, &form.reauth).await {
-        return Err(cx.reply(StatusCode::FORBIDDEN, Err(&msg)).await);
-    }
+    cx.reauth(&form.reauth).await?;
     // A password the manager chose is one the manager knows: the owner is asked to choose their own.
     let written = set_password_hash(&inner.db, cx.target.clone(), &form.new_password, true).await;
     // The page shows the account as it now stands.
@@ -2738,15 +2762,13 @@ async fn totp_setup_submit(
         return Err((StatusCode::INTERNAL_SERVER_ERROR, "could not enable 2FA").into_response());
     };
     cx.user = user;
-    inner.notify_own(&cx.who, serde_json::json!({ "totp_enabled": true }), &req.headers, client_ip).await;
+    cx.notify(serde_json::json!({ "totp_enabled": true }), client_ip).await;
     // Issue recovery codes **with** the enrolment and show them once (§5i). Issuing them here rather
     // than leaving it to the user is the difference between a lost phone being an inconvenience and
     // being an account only an administrator can reopen.
     // This session has just proved the second factor too: it steps up (§5m), so a restricted session
     // becomes a usable one without signing in again.
-    let (jar, csrf) = step_up(&inner, &req.headers, jar, cx.csrf.clone(), Factor::Totp).await;
-    cx.csrf = csrf;
-    cx.who = refreshed(&inner, &req, &jar, cx.who).await;
+    let jar = cx.step_up(jar, Factor::Totp).await;
     match recovery::issue(&inner.db, cx.user.id).await {
         Ok(codes) => {
             let frag = recovery_codes_html(
@@ -2793,14 +2815,6 @@ async fn step_up(
     }
 }
 
-/// The caller as the session `jar` now holds sees them — after a [`step_up`], the stronger session.
-async fn refreshed(inner: &Inner, req: &Parts, jar: &CookieJar, who: Identity) -> Identity {
-    match signed_in(inner, &headers_with_session(&req.headers, jar, &inner.cookie_name)).await {
-        Some((w, _)) => w,
-        None => who,
-    }
-}
-
 /// Headers as the next request will send them: these, with the session cookie `jar` now holds — so a
 /// handler that just rotated the session can render for the new one.
 fn headers_with_session(headers: &HeaderMap, jar: &CookieJar, name: &str) -> HeaderMap {
@@ -2827,15 +2841,12 @@ async fn recovery_regenerate(
         // Codes exist to recover a second factor; without one there is nothing to recover.
         return Ok(Redirect::to(PROFILE_PATH).into_response());
     }
-    if let Err(msg) = inner.reauth(&cx.user, &cx.who, &form.reauth).await {
-        return Err(cx.reply(StatusCode::FORBIDDEN, Err(&msg)).await);
-    }
+    cx.reauth(&form.reauth).await?;
     let Ok(codes) = recovery::issue(&inner.db, cx.user.id).await else {
         let msg = "Could not generate new recovery codes.";
         return Err(cx.reply(StatusCode::INTERNAL_SERVER_ERROR, Err(msg)).await);
     };
-    let event = serde_json::json!({ "recovery_codes_reissued": codes.len() });
-    inner.notify_own(&cx.who, event, &req.headers, client_ip).await;
+    cx.notify(serde_json::json!({ "recovery_codes_reissued": codes.len() }), client_ip).await;
     let frag = recovery_codes_html(&codes, "Here is your new set. The previous codes no longer work.");
     Ok(inner.page(&cx.who, &frag, &req).into_response())
 }
@@ -2853,8 +2864,7 @@ async fn sessions_revoke(
     // logout can at worst spare a row that's about to be deleted anyway.
     let current = session_token(&inner, headers).unwrap_or_default();
     let revoked = inner.revoke_sessions(cx.user.id, Some(&current)).await;
-    let event = serde_json::json!({ "sessions_revoked": revoked });
-    inner.notify_own(&cx.who, event, headers, client_ip).await;
+    cx.notify(serde_json::json!({ "sessions_revoked": revoked }), client_ip).await;
     let msg = match revoked {
         0 => "There are no other sessions to sign out.".to_string(),
         1 => "1 other session signed out.".to_string(),
@@ -2876,7 +2886,7 @@ async fn totp_self_disable(
         return Err(cx.reply(StatusCode::FORBIDDEN, Err(&msg)).await);
     }
     cx.user = clear_totp(&inner, cx.user).await;
-    inner.notify_own(&cx.who, serde_json::json!({ "totp_enabled": false }), &req.headers, client_ip).await;
+    cx.notify(serde_json::json!({ "totp_enabled": false }), client_ip).await;
     Ok(cx.reply(StatusCode::OK, Ok("Two-factor authentication disabled.")).await)
 }
 
@@ -2890,9 +2900,7 @@ async fn totp_manage_disable(
     Form(form): Form<ReauthForm>,
 ) -> Result<Response, Response> {
     let mut cx = manager_post(&inner, &req, form.csrf.as_deref(), &id).await?;
-    if let Err(msg) = inner.reauth(&cx.manager, &cx.who, &form.reauth).await {
-        return Err(cx.reply(StatusCode::FORBIDDEN, Err(&msg)).await);
-    }
+    cx.reauth(&form.reauth).await?;
     cx.target = clear_totp(&inner, cx.target).await;
     cx.notify(serde_json::json!({ "totp_enabled": false }), client_ip).await;
     let msg = format!("Two-factor authentication disabled for {}.", cx.target.username);
@@ -2910,9 +2918,7 @@ async fn passkeys_manage_remove(
     Form(form): Form<ReauthForm>,
 ) -> Result<Response, Response> {
     let cx = manager_post(&inner, &req, form.csrf.as_deref(), &id).await?;
-    if let Err(msg) = inner.reauth(&cx.manager, &cx.who, &form.reauth).await {
-        return Err(cx.reply(StatusCode::FORBIDDEN, Err(&msg)).await);
-    }
+    cx.reauth(&form.reauth).await?;
     let removed = match passkey::remove_all(&inner.db, cx.target.id).await {
         Ok(n) => n,
         Err(e) => {
@@ -3075,7 +3081,7 @@ fn new_password_error(
     } else if new != confirm {
         Some("The new passwords do not match.".into())
     } else {
-        inner.password_error(new, username).map(|e| format!("{subject} {e}."))
+        inner.password_check.error(new, username).map(|e| format!("{subject} {e}."))
     }
 }
 

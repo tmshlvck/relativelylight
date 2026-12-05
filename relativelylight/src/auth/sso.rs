@@ -382,6 +382,12 @@ async fn login(State(sso): State<Arc<Sso>>, Path(provider): Path<String>, jar: C
     authorize(&sso, p, jar, None).await
 }
 
+/// `?back=` on [`reauth`]: the page to return to.
+#[derive(Deserialize)]
+struct ReauthQuery {
+    back: Option<String>,
+}
+
 /// `GET {base}/{provider}/reauth[?back=/path]` — an SSO account **confirming it's you**
 /// (`docs/AUTH.md` §5h): to the provider and back to `back`, else the `Referer`'s page, else the
 /// profile. `auth`'s pages name `back`: one rendered in answer to a refused `POST` sits at that
@@ -792,12 +798,6 @@ fn read_txn(jar: &CookieJar) -> Option<Txn> {
 
 /// Whether `path` is a path on this site (`/…`), safe to redirect to: not `//host` or `/\host`, which a
 /// browser reads as another origin. The confirmation's `back`.
-/// `?back=` on [`reauth`]: the page to return to.
-#[derive(serde::Deserialize)]
-struct ReauthQuery {
-    back: Option<String>,
-}
-
 fn is_local_path(path: &str) -> bool {
     path.starts_with('/') && !path.starts_with("//") && !path.starts_with("/\\")
 }
