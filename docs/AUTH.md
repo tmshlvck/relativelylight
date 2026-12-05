@@ -85,8 +85,10 @@ to `/logout` signs the user out. `SameSite=None` is not offered.
 - **Real client IP — mandatory.** [`middleware::resolve_real_ip`](../relativelylight/src/middleware.rs)
   resolves the caller once, at the outermost layer, into a `RealIp` request extension that everything
   in the crate reads. `TrustProxy(false)` means the socket peer; `TrustProxy(true)` means the
-  **right-most** `X-Forwarded-For` entry (the one your proxy appended), falling back to `X-Real-IP`
-  and then the peer. `auth`'s login routes and the `crud` write handlers answer `500` if it isn't
+  **right-most** `X-Forwarded-For` entry of the last such header (the one your proxy appended),
+  falling back to `X-Real-IP` and then the peer. A proxy that sets only `X-Real-IP` must also strip
+  the caller's `X-Forwarded-For` (nginx: `proxy_set_header X-Forwarded-For "";`), or the caller's
+  header is read first. `auth`'s login routes and the `crud` write handlers answer `500` if it isn't
   installed. For anything else — a CDN ahead of your proxy, `CF-Connecting-IP` — write your own
   middleware inserting `RealIp`; there is no hook.
 

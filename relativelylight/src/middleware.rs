@@ -101,7 +101,11 @@ pub struct TrustProxy(pub bool);
 ///    (`proxy_add_x_forwarded_for`), Caddy (`reverse_proxy`) and HAProxy (`option forwardfor`) all append,
 ///    so the last entry is theirs. A proxy that *replaces* the header leaves one entry and both readings
 ///    agree.
+///    With several `X-Forwarded-For` lines, the last line's: HAProxy adds a line rather than extending
+///    the caller's.
 /// 2. `X-Real-IP`, for a proxy configured to set that instead (nginx's `realip` module convention).
+///    Such a proxy must also **remove** a caller's `X-Forwarded-For` (nginx:
+///    `proxy_set_header X-Forwarded-For "";`), which is otherwise passed through and read first.
 /// 3. the socket peer, if neither header is present or parseable.
 ///
 /// **Only those two headers, deliberately.** Common proxies pass a client's `CF-Connecting-IP` (and
@@ -135,7 +139,10 @@ pub async fn resolve_real_ip(
 pub fn client_ip(trust_proxy: bool, headers: &HeaderMap, peer: Option<IpAddr>) -> Option<IpAddr> {
     use crate::net::canonical;
     if trust_proxy {
-        if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        // The last header line: a proxy that adds a line of its own (HAProxy) rather than extending the
+        // caller's puts it last, and the first would be whatever the caller sent.
+        let xff = headers.get_all("x-forwarded-for").iter().next_back().and_then(|v| v.to_str().ok());
+        if let Some(xff) = xff {
             // Right-most: the hop our own proxy appended. Anything further left came from the caller.
             if let Some(ip) = xff.rsplit(',').next().and_then(|f| f.trim().parse::<IpAddr>().ok()) {
                 return Some(canonical(ip));
@@ -204,6 +211,14 @@ mod tests {
             ),
         )
         .await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "203.0.113.7"));
+    }
+
+    #[tokio::test]
+    async fn a_proxy_that_adds_its_own_header_line_is_read_not_the_callers() {
+        // HAProxy's `option forwardfor` adds a line of its own after whatever the caller sent.
+        let lines = [("x-forwarded-for", "6.6.6.6"), ("x-forwarded-for", "203.0.113.7")];
+        let (status, body) = call(app(true), req(&lines, Some("10.0.0.1"))).await;
         assert_eq!((status, body.as_str()), (StatusCode::OK, "203.0.113.7"));
     }
 
