@@ -610,7 +610,8 @@ pub(crate) fn default_label(v: &Value) -> String {
 }
 
 /// What a model says about the entity as a whole, beyond its [`Column`]s: where its rows have a
-/// page of the app's own, how "+ New" treats it, and a CSS class per row. Reported by
+/// page of the app's own, how "+ New" treats it, a CSS class per row, and the order its rows come
+/// in. Reported by
 /// [`Accessor::meta`]; configure it on [`MetaModel`](crate::crud::MetaModel).
 ///
 /// **`#[non_exhaustive]`** with [`Default`]: an out-of-crate [`Accessor`] starts from
@@ -631,6 +632,11 @@ pub struct EntityMeta {
     /// A CSS class for each row of a table
     /// ([`MetaModel::row_class`](crate::crud::MetaModel::row_class)).
     pub row_class: Option<crate::crud::RowClass>,
+    /// The order rows come in when a listing asks for none, `(column, descending)` keys — a field,
+    /// or a to-one relation (by its label) — before the primary key that ends every ordering
+    /// ([`MetaModel::default_sort`](crate::crud::MetaModel::default_sort)). Empty: primary-key
+    /// order. [`Engine::list`] applies it, so every listing of the entity follows it.
+    pub default_sort: Vec<(String, bool)>,
 }
 
 // ===================== The Accessor seam =====================
@@ -942,8 +948,18 @@ impl Engine {
 
     /// One page of rows. `terse` items carry only `id` + `label` (relation pickers and filter
     /// controls); otherwise each item also carries the finished row.
+    /// A page of `slug`'s rows. A query with no [`sort`](ListQuery::sort) comes in the entity's
+    /// default order ([`EntityMeta::default_sort`]), so a relation's options, a picker, a table and
+    /// an export of an unsorted view all agree.
     pub async fn list(&self, slug: &str, q: &ListQuery, terse: bool) -> Result<Page> {
-        self.accessor(slug)?.list(q, terse).await
+        let acc = self.accessor(slug)?;
+        if q.sort.is_empty() {
+            let sort = acc.meta().default_sort;
+            if !sort.is_empty() {
+                return acc.list(&ListQuery { sort, ..q.clone() }, terse).await;
+            }
+        }
+        acc.list(q, terse).await
     }
 
     pub async fn get(&self, slug: &str, pk: &str) -> Result<Value> {

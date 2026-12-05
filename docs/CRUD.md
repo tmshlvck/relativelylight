@@ -59,14 +59,15 @@ add labels/help/defaults, attach validators, or declare N:M.
 | `.label_column(col)` | mut | Label rows by one column — and let *other* entities sort and search by a relation pointing here ([row labels](#row-labels)). |
 | `.label_sql(sql)` | mut | The same for an SQL expression the database computes: several columns, or other tables. |
 | `.validate_row(f)` | mut | Cross-field validator (see [validation](#validation--transforms)). |
-| `.view_path(t)` / `.picker_create(b)` / `.picker_create_fields([…])` / `.row_class(f)` | mut | The [entity as a whole](#entity-wide-settings): its rows' own page, "+ New", a row's CSS class. |
+| `.view_path(t)` / `.picker_create(b)` / `.picker_create_fields([…])` / `.row_class(f)` / `.default_sort(c)` / `.default_sort_desc(c)` | mut | The [entity as a whole](#entity-wide-settings): its rows' own page, "+ New", a row's CSS class, the order its rows come in. |
 | `.constraint_message(name, words)` | mut | What a form says when the database refuses a write through constraint `name` ([below](#when-the-database-refuses-a-write)). |
 
 `Crud::register(mm, gate)` consumes the model and takes its authorization gate (`authz::Open` for
 ungated — see [docs/AUTH.md](AUTH.md)). FK relations need no `relate`; `relate` exists only because
 SeaORM can't enumerate N:M — it names the target type once. After registering, `crud.check().await?`
-runs what the database checks only when it runs ([a label's SQL](#row-labels)), so a mistake stops
-the startup, naming the model.
+runs what the database checks only when it runs ([a label's SQL](#row-labels)) and what needs every
+model registered (a [`default_sort`](#entity-wide-settings) relation's target label), so a mistake
+stops the startup, naming the model.
 
 ```rust
 let mut post = MetaModel::new(post::Entity);
@@ -129,7 +130,7 @@ relations pointing at it are neither sortable (`sortable: false`) nor searched b
 
 <a id="entity-wide-settings"></a>
 
-### The entity as a whole — its page, "+ New", a row's class
+### The entity as a whole — its page, "+ New", a row's class, its order
 
 What holds for every row of an entity, wherever it is shown, is declared once on its model, as a
 field's [display formatters](#display-formatters--how-a-field-is-shown) are. Every surface that
@@ -141,6 +142,7 @@ shows the entity reads it ([why](DESIGN.md#crud)):
 | `picker_create(bool)` | whether [**"+ New"**](#creating-the-missing-row) may create one of these rows, over `Engine::picker_create` | every relation field pointing here; a relation's own [`picker_create`](#per-relation-one-switch-each) still wins |
 | `picker_create_fields([…])` | the fields "+ New"'s create form shows, in order (default: every writable one) | every relation pointing here; an unknown name panics, like `field` |
 | `row_class(closure)` | a **CSS class per row**, from the row | the `<tr>` of every table of the entity (its `Table`s, `Admin`), not a picker's list |
+| `default_sort(col)` / `default_sort_desc(col)` | the **order its rows come in** when nothing asks for one; call again for secondary keys | every listing of the entity: a relation's options pointing here, the picker, each `Table` (after the URL's sort and the table's own [`sort`](#table)), a filter's menu, an export, `Engine::list` |
 
 ```rust
 post.view_path("/post/{id}");                       // View and links open the app's own page
@@ -151,12 +153,26 @@ invoice.row_class(|cx| match cx.row()["status"].as_str() {
     Some("draft") => Some("text-body-secondary".into()),
     _ => None,
 });
+work_type.default_sort("position");                 // tick boxes in the printed form's order
+note.default_sort_desc("created_at");               // newest first
 ```
 
 **`row_class`** gets a `RowCtx`: the `row()` and the request's `headers()` (for "due today" in the
 viewer's zone, `Tz::from_headers(cx.headers())`), and returns the class or `None`. The class is not
 HTML: it lands in the `class` attribute, escaped like any other value. Bootstrap's `table-*`
 contextual classes are the obvious things to reach for.
+
+**`default_sort`** takes what a table's [`sort`](#table) takes: a sortable field, or a to-one
+relation, which orders by its target's label ([sorting by a relation](#the-url-is-the-view)). Which
+order wins: the URL's `?sort=`, then the table's own `sort`, then the model's default, then the
+primary key — which [ends every ordering](#the-url-is-the-view) anyway, so a default on a column
+with ties is still a total order. A table marks the default in its header and leaves it out of its
+links, as it does its own `sort`. `Engine::list` applies it to any `ListQuery` whose `sort` is
+empty, so an app's own listing gets it too; an entity without one lists in primary-key order.
+Registering the model **panics** on a column that is not a readable, sortable field or a to-one
+relation of the entity (a write-only column would tell how its secret values compare), naming it.
+Whether a relation's target knows its label in SQL waits for the targets to be registered:
+`Crud::check` reports it, and so does the first table to render.
 
 An app with its own `Accessor` reports these as an `EntityMeta` from `Accessor::meta` (default:
 none); `Engine::meta(slug)` reads them back for an app that renders rows itself.
@@ -510,7 +526,8 @@ its columns. Repeated keys all apply.
 **Sorting is total.** The primary key is appended as a final sort key, always. Without it an `ORDER BY`
 on a non-unique column leaves the order *within* a tie up to the database, which needn't pick the same
 one for the query that fetches page 1 and the query that fetches page 2 — so rows duplicate across
-pages while others are never shown. `NULL`s sort last on every backend (SQLite would otherwise put them
+pages while others are never shown. With no `sort` asked for, rows come in the model's
+[`default_sort`](#entity-wide-settings), else in primary-key order. `NULL`s sort last on every backend (SQLite would otherwise put them
 first on `ASC`, PostgreSQL last); text ordering follows the database's collation.
 
 **Sorting by a relation** turns `?sort=author` into an `ORDER BY` on the author's label through a left
@@ -1102,7 +1119,7 @@ and in the examples.
 | `confirm(bool)` | an `onclick` confirm on destructive buttons (default on) |
 | `columns([…])` | which columns the **table** shows, and in what order (default: all of them) |
 | `fields([…])` / `omit([…])` | which columns the **dialog's form** shows, and in what order |
-| `sort(col)` / `sort_desc(col)` | the default sort, used until the URL says otherwise |
+| `sort(col)` / `sort_desc(col)` | the default sort, used until the URL says otherwise; it replaces the model's [`default_sort`](#entity-wide-settings), which applies without it |
 | `filter(name)` | a filter `<select>` in the toolbar, for a column or a relation (a to-many one too: the rows linked to the chosen target row) |
 | `fixed_filter(name, value)` | a filter **pinned** to one value, with no control — a table *about* that value, whose writes stay inside it ([below](#a-pinned-filter)) |
 | `range_filter(col)` | **from/to** inputs in the toolbar, `>=`/`<=`; dates in the viewer's zone for a `.datetime()` column ([below](#range-filters)) |
@@ -1138,7 +1155,9 @@ the app serves a [picker](#picker--choosing-from-a-large-relation), the field sh
 badges and edits it in a dialog. Without a picker it stays a `<select>` of every row, however long:
 the threshold depends on data, so failing past it would break a working page the day a table grew.
 A to-many always lists **every** row it lists at all, because a posted multi-select replaces the
-relation set and a linked row the list left out would be unlinked by an unchanged save.
+relation set and a linked row the list left out would be unlinked by an unchanged save. The options
+come in the target's [`default_sort`](#entity-wide-settings), else in primary-key order; the
+picker's list too, until its URL sorts.
 
 The threshold is `Engine::picker_threshold(n)` (default 50) for every relation, and a relation's own
 `MetaRelation::picker_threshold(n)` overrides it. It belongs to the relation, so every form that
@@ -1369,7 +1388,8 @@ Form::new(&engine, "work_order")
   options.
 - **A row already chosen outside them** stays chosen, marked "(not one of the choices)": the row
   being edited keeps its stored address even when it is no longer the airline's, rather than
-  turning into "—" and being cleared by the next save.
+  turning into "—" and being cleared by the next save. Such rows come after the choices, in the
+  target's order as the choices are.
 - **The save is checked against them**: a posted id outside them is refused under the field ("not
   one of the choices"), other than the one the row already holds. The check is the `POST`'s `Form`,
   built with the same filters — so build the same `Form` for both handlers.

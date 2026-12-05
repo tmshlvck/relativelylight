@@ -11,6 +11,19 @@ is easy to miss in a diff.
 
 ## Unreleased
 
+### Added
+
+- **A model's default order: `MetaModel::default_sort(col)` / `default_sort_desc(col)`**
+  ([CRUD.md → The entity as a whole](docs/CRUD.md#entity-wide-settings)). Declared once, it orders
+  every listing of the entity that asks for no sort: a relation's `<select>` and multi-select
+  options pointing at it (a narrowed relation's kept rows too), the picker, each `Table` (after the
+  URL's `?sort=` and the table's own `sort`), a filter's menu, a CSV export and `Engine::list`. The
+  primary key still breaks the last tie. A field or a to-one relation (by its label), as
+  `Table::sort` takes; registering the model panics on a column it can't order by, and
+  `Crud::check` reports a relation whose target has no label in SQL. It lives on `EntityMeta`
+  (`default_sort`), so an `Accessor` of your own can report one. An entity without one lists in
+  primary-key order, as before.
+
 ## [0.7.0] — 2026-12-05
 
 ### Changed (breaking)

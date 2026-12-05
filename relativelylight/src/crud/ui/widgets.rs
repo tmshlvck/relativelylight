@@ -332,7 +332,14 @@ pub(crate) async fn relation(
     let kept = match out.is_empty() {
         false => {
             let linked = linked.as_ref().map(|l| l.iter().filter(|o| outside(&o.value)).cloned().collect());
-            mark(chosen_options(engine, target, &out, linked, listable).await?)
+            let mut kept = mark(chosen_options(engine, target, &out, linked, listable).await?);
+            // In the target's order, as the options above them are (and only for a caller who
+            // may list it: an order says how the rows compare).
+            if listable {
+                let order = listing_order(engine, target, &out).await?;
+                kept.sort_by_key(|o| order.iter().position(|id| *id == o.value).unwrap_or(usize::MAX));
+            }
+            kept
         }
         true => Vec::new(),
     };
@@ -433,6 +440,18 @@ fn linked_options(name: &str, row: Option<&Value>) -> Vec<Opt> {
 /// already has them (the row being edited), else looked up for `ids` (a rejected save, or an app's
 /// own form). Not looked up when the caller may not list the target (`listable` false): the ids
 /// someone posted are no reason to tell them what those rows are called, so they show as ids.
+/// `ids` as the target lists them, in its order ([`Engine::list`] with no sort: the entity's
+/// default, else the primary key); an id that names no row is left out.
+async fn listing_order(engine: &Engine, target: &str, ids: &[String]) -> Result<Vec<String>> {
+    let q = ListQuery { pk_in: ids.to_vec(), all: true, ..Default::default() };
+    Ok(match engine.list(target, &q, true).await {
+        Ok(page) => page.data.iter().map(|it| super::render::text(Some(&it.id))).collect(),
+        // `BadRequest`: an id that can't even be a key of the target.
+        Err(crate::crud::Error::BadRequest(_)) => Vec::new(),
+        Err(e) => return Err(e),
+    })
+}
+
 async fn chosen_options(
     engine: &Engine,
     target: &str,

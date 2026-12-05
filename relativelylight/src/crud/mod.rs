@@ -82,6 +82,12 @@ mod picker_create_tests;
 #[cfg(test)]
 mod choices_tests;
 
+/// A model's default order (`MetaModel::default_sort`) over a real database: a relation's options,
+/// the picker, a table, its export and filter menus follow it after the URL's and the table's own
+/// sort; a column it can't order by is refused when registered.
+#[cfg(test)]
+mod default_sort_tests;
+
 /// A write the database refuses (unique, foreign key, check, a trigger raising one) shown in the
 /// form — under the field it names, else in the banner — on SQLite, and on PostgreSQL when
 /// `RL_TEST_POSTGRES_URL` is set.

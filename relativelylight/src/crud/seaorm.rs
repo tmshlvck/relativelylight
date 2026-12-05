@@ -5,7 +5,7 @@ use crate::crud::{RowClass, RowCtx};
 use crate::crud::engine::{
     BatchApplied,
     coerce, default_label, slugify, LABEL_KEYS, Accessor, Cardinality, Column, Conflict, ConflictKind, EntityMeta,
-    Error, ListQuery, LogicalType, Page, Result, RowItem, ValidationErrors,
+    find, Error, ListQuery, LogicalType, Page, Result, RowItem, ValidationErrors,
 };
 use async_trait::async_trait;
 use sea_orm::sea_query::{
@@ -461,6 +461,10 @@ trait SeaRow: Send + Sync {
     /// Run the label's SQL once over no rows: what [`Crud::check`](super::Crud::check) asks, since
     /// a database checks an expression only when it runs.
     async fn check_label(&self) -> Result<()>;
+    /// Whether every relation [`default_sort`](MetaModel::default_sort) names can be ordered: its
+    /// target registered and knowing its label as SQL. What [`Crud::check`](super::Crud::check)
+    /// adds to the checks registering made.
+    fn check_sort(&self) -> Result<()>;
 }
 
 /// Table-name → sibling row source. Holds `Weak` refs (the strong `Arc`s live in the `Engine` as
@@ -479,6 +483,7 @@ impl SeaRegistry {
         E::Model: Serialize + Sync + IntoActiveModel<E::ActiveModel>,
         E::ActiveModel: ActiveModelTrait<Entity = E> + Default + Send + Sync,
     {
+        model.check_default_sort();
         let table = model.table.clone();
         let acc = Arc::new(SeaAccessor { db, model, registry: self.clone() });
         // Same instance serves two roles: a sibling row source (weak, for relation resolution) and
@@ -500,6 +505,7 @@ impl SeaRegistry {
         let rows: Vec<Arc<dyn SeaRow>> = self.rows.read().unwrap().values().filter_map(Weak::upgrade).collect();
         for row in rows {
             row.check_label().await?;
+            row.check_sort()?;
         }
         Ok(())
     }
@@ -818,6 +824,56 @@ impl<E: EntityTrait + EntityName> MetaModel<E> {
     {
         self.meta.row_class = Some(RowClass::new(class));
         self
+    }
+
+    /// The order this entity's rows come in wherever a listing asks for none: ascending by
+    /// `column` — a field, or a to-one relation, which sorts by the label it shows. Call again (or
+    /// [`default_sort_desc`](MetaModel::default_sort_desc)) for secondary keys; the primary key
+    /// still breaks the last tie. It orders a relation's options pointing here, the picker, every
+    /// [`Table`](crate::crud::Table) of the entity (a table's own `sort`, and the URL's, come
+    /// first), and anything else that lists the entity unsorted — [`Engine::list`](crate::crud::Engine::list)
+    /// applies it.
+    ///
+    /// ```ignore
+    /// work_type.default_sort("position");   // tick boxes in the order the printed form has them
+    /// note.default_sort_desc("created_at"); // newest first
+    /// ```
+    ///
+    /// Checked when the model is registered, which **panics** naming a column that isn't a
+    /// sortable, readable field or a to-one relation of this entity; a relation's target must also
+    /// know its label as SQL ([`label_column`](MetaModel::label_column)), which
+    /// [`Crud::check`](crate::crud::Crud::check) reports, as does the first table to render.
+    pub fn default_sort(&mut self, column: impl Into<String>) -> &mut Self {
+        self.meta.default_sort.push((column.into(), false));
+        self
+    }
+
+    /// [`default_sort`](MetaModel::default_sort), descending.
+    pub fn default_sort_desc(&mut self, column: impl Into<String>) -> &mut Self {
+        self.meta.default_sort.push((column.into(), true));
+        self
+    }
+
+    /// Refuse a default sort key this model can't order by, naming it: what registering checks,
+    /// once every other setting (a field made write-only, a relation hidden) is in. Whether a
+    /// relation's target knows its label waits for [`Crud::check`](crate::crud::Crud::check).
+    fn check_default_sort(&self) {
+        let cols = self.columns();
+        for (name, _) in &self.meta.default_sort {
+            let why = match find(&cols, name) {
+                None => format!("no field or relation '{name}'. It has: {}; {}", self.field_names(), self.relation_names()),
+                Some(Column::Field { write_only: true, .. }) => {
+                    format!("'{name}' is write-only, and ordering rows by it would tell how its values compare")
+                }
+                Some(Column::Field { sortable: false, .. }) => format!("column '{name}' is not sortable"),
+                Some(Column::Field { .. }) => continue,
+                Some(Column::Relation { cardinality: Cardinality::ToOne, fk_column: Some(_), .. }) => continue,
+                Some(Column::Relation { .. }) => {
+                    format!("cannot sort by '{name}': a row has many {name}, so there is no single label to order on")
+                }
+            };
+            panic!("{}: default_sort: {why}", self.table);
+        }
     }
 
     /// Declare a relation to another model (required for N:M). Chainable.
@@ -1545,6 +1601,17 @@ where
             out.extend(self.select(sel).all(&self.db).await?.iter().map(Labelled::raw));
         }
         Ok(out)
+    }
+    fn check_sort(&self) -> Result<()> {
+        for (name, _) in &self.model.meta.default_sort {
+            if column::<E>(name).is_none() {
+                self.sortable_relation(name).map_err(|e| match e {
+                    Error::BadRequest(why) => Error::BadRequest(format!("{}: default_sort: {why}", self.model.slug)),
+                    e => e,
+                })?;
+            }
+        }
+        Ok(())
     }
     async fn check_label(&self) -> Result<()> {
         let Some(label) = &self.model.label else { return Ok(()) };

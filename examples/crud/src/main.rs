@@ -85,6 +85,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Per relation: "+ New" is on app-wide (below), but a whole post is too much to write from a
     // tag's form, so a tag's `post` field offers only existing posts. (Its labels still link.)
     tag_mm.relation("post").picker_create(false);
+    // Tags come alphabetically wherever they are listed with no sort asked for: a post's tag
+    // multi-select, the picker, the tag table, its filter menus and exports.
+    tag_mm.default_sort(tag::Column::Name.as_str());
     // Authors work with publishing houses, N:M through `author_publisher`. Declared on both sides:
     // an author's form edits its houses, and a house's `author` is what `filter[author]=3` on the
     // publisher table goes through — the filter the post's edit page narrows its house by.

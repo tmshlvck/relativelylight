@@ -438,7 +438,9 @@ impl<'a> Table<'a> {
     /// Default sort, used until the URL says otherwise: ascending by `column`. A relation sorts by
     /// the label its cells show, provided the target declares which column that is (see
     /// [`MetaModel::label_column`](crate::crud::MetaModel::label_column)); a column the
-    /// backend won't sort by is a render-time error naming it. Call again for secondary keys.
+    /// backend won't sort by is a render-time error naming it. Call again for secondary keys. It
+    /// replaces the entity's own default
+    /// ([`MetaModel::default_sort`](crate::crud::MetaModel::default_sort)) on this table.
     pub fn sort(mut self, column: impl Into<String>) -> Self {
         self.sort.push((column.into(), false));
         self
@@ -544,7 +546,7 @@ impl<'a> Table<'a> {
         let cols = self.engine.columns(&self.slug)?;
         let meta = self.engine.meta(&self.slug)?;
         check_widgets(&self.slug, &cols)?;
-        check_sort(&self.slug, &cols, &self.sort)?;
+        check_sort(&self.slug, &cols, &self.default_sort(&meta))?;
         let Listing { state, tz, page, shown } = self.listing(&cols, caller, state).await?;
         let can = self.offer(caller).await;
         let csrf = csrf_token(self.engine, headers);
@@ -717,7 +719,8 @@ impl<'a> Table<'a> {
     }
 
     /// The URL state as this table will actually act on it: pinned filters forced on, the default
-    /// sort applied when the URL asks for none, and the page size clamped.
+    /// sort (the table's, else the entity's) applied when the URL asks for none, and the page size
+    /// clamped.
     ///
     /// Clamping *here* rather than only where the query is built matters, because every link the
     /// page renders is built from this state: otherwise a `?per_page=100000000` would be refused by
@@ -730,10 +733,11 @@ impl<'a> Table<'a> {
         out.sort.retain(|(name, _)| {
             cols.iter().any(|c| c.name() == name && render::sortable(c) && render::readable(c))
         });
+        let default_sort = self.default_sort(&self.engine.meta(&self.slug)?);
         if out.sort.is_empty() {
-            out.sort = self.sort.clone();
+            out.sort = default_sort.clone();
         }
-        out.default_sort = self.sort.clone();
+        out.default_sort = default_sort;
         out.default_per_page = self.per_page;
         // Only filters this entity *has* a column for. An `Admin` shared filter travels in the URL
         // from table to table — that is the point of it — so most tables meet one naming a column
@@ -754,6 +758,15 @@ impl<'a> Table<'a> {
             }
         }
         Ok(out)
+    }
+
+    /// The order this table applies when the URL asks for none: its own [`sort`](Table::sort), else
+    /// the entity's ([`MetaModel::default_sort`](crate::crud::MetaModel::default_sort)).
+    fn default_sort(&self, meta: &crate::crud::EntityMeta) -> Vec<(String, bool)> {
+        match self.sort.is_empty() {
+            true => meta.default_sort.clone(),
+            false => self.sort.clone(),
+        }
     }
 
     /// The backend query for this (effective) state: the URL's search, filters and sort, the

@@ -42,14 +42,17 @@ impl Crud {
     }
 
     /// Check what the database checks only when it runs: every registered model's label
-    /// ([`MetaModel::label_sql`]) is run once over no rows. Call it after registering, before
-    /// [`into_engine`](Crud::into_engine), and fail the startup on an error — it names the model:
+    /// ([`MetaModel::label_sql`]) is run once over no rows. And what needs every model registered:
+    /// a relation a [`MetaModel::default_sort`] names has a target that knows its label as SQL.
+    /// Call it after registering, before [`into_engine`](Crud::into_engine), and fail the startup
+    /// on an error — it names the model:
     ///
     /// ```ignore
     /// crud.check().await?;
     /// ```
     ///
-    /// Without it, a broken label is found by the first page that reads it, as a backend error.
+    /// Without it, a broken label is found by the first page that reads it, as a backend error
+    /// (and an unorderable default by the first listing, as a refusal).
     pub async fn check(&self) -> crate::crud::Result<()> {
         self.registry.check().await
     }
