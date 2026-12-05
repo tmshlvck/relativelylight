@@ -2,9 +2,10 @@
 //! input if there was one, else the row being edited, else the form's initial value, else the
 //! column's create-default, else nothing.
 
+use super::render::{option_label, relation_ids, text};
 use super::state::ViewState;
 use crate::authz::{Caller, Operation};
-use crate::crud::{Cardinality, Column, Engine, FieldDisplay, ListQuery, LogicalType, Result};
+use crate::crud::{Cardinality, Column, Engine, FieldDisplay, ListQuery, LogicalType, Page, Result};
 use crate::time::Tz;
 use serde_json::Value;
 
@@ -20,6 +21,7 @@ pub(crate) struct FieldV {
     pub create: String,
 }
 
+#[derive(Clone)]
 pub(crate) struct Opt {
     pub value: String,
     pub label: String,
@@ -47,6 +49,13 @@ pub(crate) enum Widget {
     /// it in a dialog at `src`. `crud::JS` does the editing; without it the selection still
     /// saves unchanged. `note` says why there is no list (empty when there's nothing to say).
     Picked { chosen: Vec<Opt>, many: bool, src: String, note: String },
+}
+
+impl Widget {
+    /// A plain `<input type="{kind}">` holding `value`, with no placeholder.
+    fn text(value: String, kind: &'static str) -> Widget {
+        Widget::Text { value, kind, placeholder: String::new() }
+    }
 }
 
 /// What a relation input needs beyond its column: whose field it is (the picker's `?pick=` names
@@ -231,12 +240,8 @@ async fn widget(
                 (Some(FieldDisplay::Radio), _) => Widget::Radio {
                     options: choices(col, options, &value),
                 },
-                (Some(FieldDisplay::Email), _) => {
-                    Widget::Text { value, kind: "email", placeholder: String::new() }
-                }
-                (Some(FieldDisplay::Url), _) => {
-                    Widget::Text { value, kind: "url", placeholder: String::new() }
-                }
+                (Some(FieldDisplay::Email), _) => Widget::text(value, "email"),
+                (Some(FieldDisplay::Url), _) => Widget::text(value, "url"),
                 // A closed set of values → a dropdown: the choices are discoverable and a typo is
                 // impossible. The blank option appears only where the column accepts one.
                 _ if !options.is_empty() => Widget::Select {
@@ -249,7 +254,7 @@ async fn widget(
                 (_, LogicalType::Decimal) => Widget::Decimal { value },
                 // A calendar date: the browser's date picker, which posts `YYYY-MM-DD` — the one
                 // form the engine accepts. No zone: a date is the same day for every viewer.
-                (_, LogicalType::Date) => Widget::Text { value, kind: "date", placeholder: String::new() },
+                (_, LogicalType::Date) => Widget::text(value, "date"),
                 // A write-only column (a password) is never rendered with a value — there is nothing
                 // to show, and on edit an empty input means "keep the current one".
                 _ if *write_only => Widget::Text {
@@ -257,7 +262,7 @@ async fn widget(
                     kind: "password",
                     placeholder: if row.is_some() { "unchanged".into() } else { String::new() },
                 },
-                _ => Widget::Text { value, kind: "text", placeholder: String::new() },
+                _ => Widget::text(value, "text"),
             })
         }
         Column::Relation { target, cardinality, picker_threshold, .. } => {
@@ -310,15 +315,6 @@ pub(crate) async fn relation(
         None => Vec::new(),
     };
     let outside = |id: &str| out.iter().any(|o| o == id);
-    let as_options = |page: &crate::crud::Page| -> Vec<Opt> {
-        page.data
-            .iter()
-            .map(|it| {
-                let value = super::render::text(Some(&it.id));
-                Opt { selected: ids.contains(&value), label: it.label.clone(), value }
-            })
-            .collect()
-    };
     let query = |all: bool| match all {
         // Every row: a posted multi-select *replaces* the relation set, so a linked row the
         // list left out would be unlinked by saving. (`per_page: 0` is the backend's
@@ -328,19 +324,14 @@ pub(crate) async fn relation(
     };
     // The rows a `<select>` lists, plus the chosen ones outside the choices — appended, selected
     // and marked, so an unchanged save posts them back.
-    let listed = |page: &crate::crud::Page, kept: Vec<Opt>| -> Vec<Opt> {
-        let mut options = as_options(page);
+    let listed = |page: &Page, kept: Vec<Opt>| -> Vec<Opt> {
+        let mut options = row_options(page, |v| ids.iter().any(|id| id == v));
         options.extend(kept);
         options
     };
     let kept = match out.is_empty() {
         false => {
-            let linked = linked.as_ref().map(|l| {
-                l.iter()
-                    .filter(|o| out.contains(&o.value))
-                    .map(|o| Opt { value: o.value.clone(), label: o.label.clone(), selected: true })
-                    .collect()
-            });
+            let linked = linked.as_ref().map(|l| l.iter().filter(|o| outside(&o.value)).cloned().collect());
             mark(chosen_options(engine, target, &out, linked, listable).await?)
         }
         true => Vec::new(),
@@ -431,8 +422,8 @@ fn linked_options(name: &str, row: Option<&Value>) -> Vec<Opt> {
     items
         .into_iter()
         .map(|it| Opt {
-            value: super::render::text(it.get("id")),
-            label: super::render::text(it.get("label")),
+            value: text(it.get("id")),
+            label: text(it.get("label")),
             selected: true,
         })
         .collect()
@@ -482,13 +473,24 @@ async fn labelled(
         .collect())
 }
 
+/// A listing's rows as options, each chosen when `selected` says so.
+pub(crate) fn row_options(page: &Page, selected: impl Fn(&str) -> bool) -> Vec<Opt> {
+    page.data
+        .iter()
+        .map(|it| {
+            let value = text(Some(&it.id));
+            Opt { selected: selected(&value), label: it.label.clone(), value }
+        })
+        .collect()
+}
+
 /// A closed option set of `col`'s, with the current value marked and each shown by its label.
-fn choices(col: &Column, options: &[String], value: &str) -> Vec<Opt> {
+pub(crate) fn choices(col: &Column, options: &[String], value: &str) -> Vec<Opt> {
     options
         .iter()
         .map(|o| Opt {
             value: o.clone(),
-            label: super::render::option_label(col, o).to_string(),
+            label: option_label(col, o).to_string(),
             selected: o == value,
         })
         .collect()
@@ -504,7 +506,7 @@ fn field_value(col: &Column, row: Option<&Value>, state: &ViewState, tz: &Tz, pr
     // A `.datetime()` column's Unix seconds become the picker's wall-clock text in `tz`.
     let shown = |v: Option<&Value>| match col.is_datetime() {
         true => v.and_then(Value::as_i64).map(|secs| tz.format_input(secs)).unwrap_or_default(),
-        false => super::render::text(v),
+        false => text(v),
     };
     if let Some(row) = row {
         return shown(row.get(name));
@@ -527,19 +529,8 @@ fn relation_values(name: &str, row: Option<&Value>, state: &ViewState, presets: 
     if let Some(posted) = state.posted(name) {
         return posted.iter().filter(|v| !v.is_empty()).cloned().collect();
     }
-    if row.is_none() {
-        return match presets.initial_of(name) {
-            Some(Value::Array(ids)) => ids.iter().map(|v| super::render::text(Some(v))).collect(),
-            Some(Value::Null) | None => Vec::new(),
-            Some(id) => vec![super::render::text(Some(id))],
-        };
-    }
-    let Some(raw) = row.and_then(|r| r.get(name)) else { return Vec::new() };
-    match raw {
-        Value::Array(items) => {
-            items.iter().map(|i| super::render::text(i.get("id"))).collect()
-        }
-        Value::Null => Vec::new(),
-        one => vec![super::render::text(one.get("id"))],
+    match row {
+        Some(row) => relation_ids(row.get(name), true),
+        None => relation_ids(presets.initial_of(name), false),
     }
 }

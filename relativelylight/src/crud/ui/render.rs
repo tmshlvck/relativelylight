@@ -182,6 +182,27 @@ pub(crate) async fn lookup(
         .collect())
 }
 
+/// The ids among `ids` that name no row of `target` ([`lookup`]).
+pub(crate) async fn missing(
+    engine: &crate::crud::Engine,
+    target: &str,
+    ids: &[String],
+) -> crate::crud::Result<Vec<String>> {
+    let found = lookup(engine, target, ids).await?;
+    Ok(found.into_iter().filter_map(|(id, label)| label.is_none().then_some(id)).collect())
+}
+
+/// The ids a relation's value holds: one, an array of them, or none (absent or `null`). `nested`:
+/// each is a resolved `{id, label}`, as a row is read, rather than a bare id, as a body is written.
+pub(crate) fn relation_ids(value: Option<&Value>, nested: bool) -> Vec<String> {
+    let one = |v: &Value| if nested { text(v.get("id")) } else { text(Some(v)) };
+    match value {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items.iter().map(one).collect(),
+        Some(v) => vec![one(v)],
+    }
+}
+
 /// One row's label ([`lookup`]), or `id` itself when no row has it.
 pub(crate) async fn label(engine: &crate::crud::Engine, target: &str, id: &str) -> crate::crud::Result<String> {
     let found = lookup(engine, target, &[id.to_string()]).await?;
@@ -267,6 +288,12 @@ pub(crate) fn label_of(col: &Column) -> String {
             label.clone().unwrap_or_else(|| name.clone())
         }
     }
+}
+
+/// Whether a read returns `col`: every column but a write-only one (a password), which the backend
+/// never returns — so it has no cell, no detail line, no sort key and no place in a CSV header.
+pub(crate) fn readable(col: &Column) -> bool {
+    !matches!(col, Column::Field { write_only: true, .. })
 }
 
 pub(crate) fn sortable(col: &Column) -> bool {

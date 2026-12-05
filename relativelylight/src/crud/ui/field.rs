@@ -202,11 +202,7 @@ impl<'a> RelationField<'a> {
     pub async fn read(&self, headers: &HeaderMap, body: &[u8]) -> Result<Vec<String>> {
         let (target, ..) = self.column()?;
         let ids = self.posted(headers, body)?;
-        let missing: Vec<String> = render::lookup(self.engine, &target, &ids)
-            .await?
-            .into_iter()
-            .filter_map(|(id, label)| label.is_none().then_some(id))
-            .collect();
+        let missing = render::missing(self.engine, &target, &ids).await?;
         if !missing.is_empty() {
             let mut errors = ValidationErrors::new();
             errors.field(self.input_name(), format!("no {target} matches '{}'", missing.join("', '")));

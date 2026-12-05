@@ -47,15 +47,9 @@ pub(crate) fn check_sort(slug: &str, cols: &[Column], sort: &[(String, bool)]) -
     for (want, _) in sort {
         match find(cols, want) {
             Some(c) if render::sortable(c) => {}
-            Some(_) => {
-                return Err(Error::BadRequest(format!(
-                    "crud({slug}): column '{want}' is not sortable"
-                )))
-            }
+            Some(_) => return Err(misconfigured(slug, format!("column '{want}' is not sortable"))),
             None => {
-                return Err(Error::BadRequest(format!(
-                    "crud({slug}): cannot sort by '{want}': no such column or relation"
-                )))
+                return Err(misconfigured(slug, format!("cannot sort by '{want}': no such column or relation")))
             }
         }
     }
@@ -69,7 +63,7 @@ pub(crate) fn check_widgets(slug: &str, cols: &[Column]) -> Result<()> {
     for c in cols {
         if let Column::Field { name, logical_type, options, display: Some(d), .. } = c {
             if let Err(why) = d.fits(*logical_type, !options.is_empty()) {
-                return Err(Error::BadRequest(format!("crud({slug}): field '{name}': {why}")));
+                return Err(misconfigured(slug, format!("field '{name}': {why}")));
             }
         }
     }
@@ -95,15 +89,10 @@ pub(crate) fn check_fields(
 
     for name in only.iter().chain(omit.iter()) {
         if read_only.contains(&name.as_str()) {
-            return Err(Error::BadRequest(format!(
-                "crud({slug}): column '{name}' is read-only, so a form can't write it"
-            )));
+            return Err(misconfigured(slug, format!("column '{name}' is read-only, so a form can't write it")));
         }
         if !known.contains(&name.as_str()) {
-            return Err(Error::BadRequest(format!(
-                "crud({slug}): no column '{name}' — known columns: {}",
-                known.join(", ")
-            )));
+            return Err(misconfigured(slug, format!("no column '{name}' — known columns: {}", known.join(", "))));
         }
     }
 
@@ -118,13 +107,16 @@ pub(crate) fn check_fields(
             .filter(|name| !renders(only, omit, name) && !pinned.iter().any(|p| p == name))
             .collect();
         if !missing.is_empty() {
-            return Err(Error::BadRequest(format!(
-                "crud({slug}): creating needs {}, which this form doesn't show — add {} to \
-                 .fields(), or edit an existing row. A column `default` doesn't help: it pre-fills \
-                 the input, so the field still has to be rendered for the value to be sent",
-                missing.join(", "),
-                if missing.len() == 1 { "it" } else { "them" }
-            )));
+            return Err(misconfigured(
+                slug,
+                format!(
+                    "creating needs {}, which this form doesn't show — add {} to .fields(), or edit \
+                     an existing row. A column `default` doesn't help: it pre-fills the input, so the \
+                     field still has to be rendered for the value to be sent",
+                    missing.join(", "),
+                    if missing.len() == 1 { "it" } else { "them" }
+                ),
+            ));
         }
     }
     Ok(())
@@ -142,15 +134,16 @@ pub(crate) fn check_initial(
         match find(cols, name) {
             Some(c) if widgets::writable(c) && rendered(name) => {}
             Some(_) => {
-                return Err(Error::BadRequest(format!(
-                    "crud({slug}): initial value for '{name}', which this form doesn't show — \
-                     an initial value only pre-fills an input, so the field has to be rendered"
-                )))
+                return Err(misconfigured(
+                    slug,
+                    format!(
+                        "initial value for '{name}', which this form doesn't show — an initial value \
+                         only pre-fills an input, so the field has to be rendered"
+                    ),
+                ))
             }
             None => {
-                return Err(Error::BadRequest(format!(
-                    "crud({slug}): initial value for '{name}': no such column or relation"
-                )))
+                return Err(misconfigured(slug, format!("initial value for '{name}': no such column or relation")))
             }
         }
     }
@@ -169,9 +162,9 @@ pub(crate) fn check_choices(
     rendered: &dyn Fn(&str) -> bool,
 ) -> Result<()> {
     for (name, filters) in choices {
-        let refuse = |why: &str| Err(Error::BadRequest(format!("crud({slug}): choices for '{name}': {why}")));
-        match find(cols, name) {
-            Some(c @ Column::Relation { .. }) if widgets::writable(c) && rendered(name) => {}
+        let refuse = |why: &str| Err(misconfigured(slug, format!("choices for '{name}': {why}")));
+        let target = match find(cols, name) {
+            Some(c @ Column::Relation { target, .. }) if widgets::writable(c) && rendered(name) => target,
             Some(Column::Relation { .. }) => {
                 return refuse("this form doesn't show it, so there is no input to narrow")
             }
@@ -179,11 +172,10 @@ pub(crate) fn check_choices(
                 return refuse("it is a field, not a relation — a field's closed set is `MetaField::options`")
             }
             None => return refuse("no such relation"),
-        }
+        };
         if filters.is_empty() {
             return refuse("no filter: say which of its rows to offer");
         }
-        let Some(Column::Relation { target, .. }) = find(cols, name) else { continue };
         let target_cols = engine.columns(target)?;
         if let Some((bad, _)) = filters.iter().find(|(f, _)| !is_filterable(&target_cols, f)) {
             return refuse(&format!("{target} can't be filtered by '{bad}': no such column or relation"));
@@ -221,9 +213,7 @@ impl RangeKind {
 /// a relation (ids in a row have no order anyone means), or a type with no ordering to give.
 pub(crate) fn range_kind(slug: &str, cols: &[Column], name: &str) -> Result<RangeKind> {
     use crate::crud::LogicalType as T;
-    let refuse = |why: &str| {
-        Error::BadRequest(format!("crud({slug}): cannot range-filter by '{name}': {why}"))
-    };
+    let refuse = |why: &str| misconfigured(slug, format!("cannot range-filter by '{name}': {why}"));
     match find(cols, name) {
         Some(c @ Column::Field { logical_type: T::Int, .. }) if c.is_datetime() => {
             Ok(RangeKind::Day)
@@ -246,11 +236,12 @@ pub(crate) fn range_kind(slug: &str, cols: &[Column], name: &str) -> Result<Rang
 
 /// The CSV header the import placeholder shows — the columns an import would read.
 pub(crate) fn csv_header(cols: &[Column]) -> String {
-    cols.iter()
-        .filter(|c| !matches!(c, Column::Field { write_only: true, .. }))
-        .map(Column::name)
-        .collect::<Vec<_>>()
-        .join(",")
+    cols.iter().filter(|c| render::readable(c)).map(Column::name).collect::<Vec<_>>().join(",")
+}
+
+/// A configuration the component can't honour, as the `400` naming the entity and why.
+pub(crate) fn misconfigured(slug: &str, why: impl std::fmt::Display) -> Error {
+    Error::BadRequest(format!("crud({slug}): {why}"))
 }
 
 pub(crate) fn render_err(e: askama::Error) -> Error {

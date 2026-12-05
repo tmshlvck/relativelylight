@@ -7,8 +7,8 @@ use super::state::{Mode, ViewState};
 use super::widgets::{self, FieldV, Opt, Widget};
 use super::{
     apply, authorize, banner, check_fields, check_initial, check_sort, check_widgets, csrf_token,
-    csv_header, in_view, is_filterable, is_pinnable, range_kind, render_err, renders, Outcome, RangeKind,
-    Surface, Writes,
+    csv_header, in_view, is_filterable, is_pinnable, misconfigured, range_kind, render_err, renders, Outcome,
+    RangeKind, Surface, Writes,
 };
 use crate::authz::{Caller, Operation};
 use crate::crud::engine::find;
@@ -32,9 +32,9 @@ struct TableTmpl {
     can: Writes,
     export: bool,
     confirm: bool,
-    /// Whether rows offer a View action (and therefore whether the actions column exists for a
-    /// caller who can't write).
-    detail: bool,
+    /// Whether rows have an actions column: View, Edit or Delete — View even for a caller who
+    /// can't write.
+    actions: bool,
     q: String,
     csrf: String,
     span: usize,
@@ -572,6 +572,7 @@ impl<'a> Table<'a> {
             // The list, or a dialog this caller isn't offered here: a typed URL opens nothing.
             _ => String::new(),
         };
+        let actions = can.update || can.delete || self.detail;
         let show = |id: &str| self.show_href(&meta, &state, id);
         let decor = render::Decor {
             formatted: Some(headers),
@@ -587,9 +588,7 @@ impl<'a> Table<'a> {
             pagination: self.pagination,
             confirm: self.confirm,
             q: state.q.clone(),
-            span: shown.len()
-                + usize::from(can.bulk_delete)
-                + usize::from(can.update || can.delete || self.detail),
+            span: shown.len() + usize::from(can.bulk_delete) + usize::from(actions),
             keep: self.keep(&state),
             per_page_options,
             controls,
@@ -597,7 +596,7 @@ impl<'a> Table<'a> {
             chips,
             heads: render::heads(&shown, &state),
             rows: render::rows(&page, &shown, &state, &tz, &decor),
-            detail: self.detail,
+            actions,
             pager: if self.pagination {
                 render::pager(&page, &state)
             } else {
@@ -729,11 +728,7 @@ impl<'a> Table<'a> {
         // Only sort keys the table offers: ordering rows by a hidden or write-only column (a secret)
         // tells how its values compare.
         out.sort.retain(|(name, _)| {
-            cols.iter().any(|c| {
-                c.name() == name
-                    && render::sortable(c)
-                    && !matches!(c, Column::Field { write_only: true, .. })
-            })
+            cols.iter().any(|c| c.name() == name && render::sortable(c) && render::readable(c))
         });
         if out.sort.is_empty() {
             out.sort = self.sort.clone();
@@ -831,25 +826,18 @@ impl<'a> Table<'a> {
     /// than a silently missing one.
     fn shown_columns(&self, cols: &[Column]) -> Result<Vec<Column>> {
         if self.columns.is_empty() {
-            return Ok(cols
-                .iter()
-                .filter(|c| !matches!(c, Column::Field { write_only: true, .. }))
-                .cloned()
-                .collect());
+            return Ok(cols.iter().filter(|c| render::readable(c)).cloned().collect());
         }
         self.columns
             .iter()
             .map(|want| {
-                find(cols, want)
-                    .cloned()
-                    .ok_or_else(|| {
-                        Error::BadRequest(format!(
-                            "crud({}): cannot show column '{want}': no such column or relation \
-                             — known: {}",
-                            self.slug,
-                            cols.iter().map(Column::name).collect::<Vec<_>>().join(", ")
-                        ))
-                    })
+                find(cols, want).cloned().ok_or_else(|| {
+                    let known = cols.iter().map(Column::name).collect::<Vec<_>>().join(", ");
+                    misconfigured(
+                        &self.slug,
+                        format!("cannot show column '{want}': no such column or relation — known: {known}"),
+                    )
+                })
             })
             .collect()
     }
@@ -998,25 +986,9 @@ impl<'a> Table<'a> {
                 // typed-id box — which, empty, posted `filter[x]=` ("rows with none") on every search.
                 Some(Column::Relation { target, .. }) => {
                     let q = ListQuery { all: true, ..Default::default() };
-                    self.engine
-                        .list(target, &q, true)
-                        .await?
-                        .data
-                        .iter()
-                        .map(|it| {
-                            let value = render::text(Some(&it.id));
-                            Opt { selected: value == chosen, label: it.label.clone(), value }
-                        })
-                        .collect()
+                    widgets::row_options(&self.engine.list(target, &q, true).await?, |v| v == chosen)
                 }
-                Some(col @ Column::Field { options, .. }) => options
-                    .iter()
-                    .map(|o| Opt {
-                        value: o.clone(),
-                        label: render::option_label(col, o).to_string(),
-                        selected: *o == chosen,
-                    })
-                    .collect(),
+                Some(col @ Column::Field { options, .. }) => widgets::choices(col, options, &chosen),
                 _ => Vec::new(),
             };
             // A value in force that the list doesn't have (a stale id in a link) is still offered,
@@ -1142,7 +1114,7 @@ impl<'a> Table<'a> {
             .iter()
             // A write-only column has nothing to show — the backend never returns one — so it
             // would be a row of blank beside "Password", inviting the reader to wonder.
-            .filter(|c| !matches!(c, Column::Field { write_only: true, .. }))
+            .filter(|c| render::readable(c))
             .map(|c| DetailV {
                 label: render::label_of(c),
                 value: render::cell(
@@ -1170,7 +1142,7 @@ impl<'a> Table<'a> {
     /// urlencoded body either way.
     fn import_dialog(&self, cols: &[Column], state: &ViewState, csrf: &str) -> Result<String> {
         ImportTmpl {
-            title: self.heading(),
+            title: format!("Import {} from CSV", self.heading()),
             csrf: csrf.to_string(),
             header: csv_header(cols),
             cancel_href: state.href_list(),
@@ -1188,20 +1160,20 @@ impl<'a> Table<'a> {
     fn applicable_filters(&self, cols: &[Column]) -> Result<Vec<FilterSpec>> {
         let mut out = Vec::new();
         for f in &self.filters {
-            if f.fixed.is_some() && is_filterable(cols, &f.name) && !is_pinnable(cols, &f.name) {
-                return Err(Error::BadRequest(format!(
-                    "crud({}): cannot pin '{}': a to-many relation can filter a table, not be \
-                     written into each row",
-                    self.slug, f.name
-                )));
+            let name = &f.name;
+            if f.fixed.is_some() && is_filterable(cols, name) && !is_pinnable(cols, name) {
+                return Err(misconfigured(
+                    &self.slug,
+                    format!(
+                        "cannot pin '{name}': a to-many relation can filter a table, not be written \
+                         into each row"
+                    ),
+                ));
             }
-            if is_filterable(cols, &f.name) {
+            if is_filterable(cols, name) {
                 out.push(f.clone());
             } else if !f.shared {
-                return Err(Error::BadRequest(format!(
-                    "crud({}): cannot filter by '{}': no such column or relation",
-                    self.slug, f.name
-                )));
+                return Err(misconfigured(&self.slug, format!("cannot filter by '{name}': no such column or relation")));
             }
         }
         Ok(out)
@@ -1210,13 +1182,11 @@ impl<'a> Table<'a> {
     /// The [`fixed_in`](Table::fixed_in) sets, each checked against the entity like a filter: a
     /// column it doesn't have is an error naming it, not a pin silently dropped.
     fn applicable_sets(&self, cols: &[Column]) -> Result<Vec<(String, Vec<String>)>> {
-        for (name, _) in &self.sets {
-            if !is_pinnable(cols, name) {
-                return Err(Error::BadRequest(format!(
-                    "crud({}): cannot pin '{name}' to a set: no such column or to-one relation",
-                    self.slug
-                )));
-            }
+        if let Some((name, _)) = self.sets.iter().find(|(name, _)| !is_pinnable(cols, name)) {
+            return Err(misconfigured(
+                &self.slug,
+                format!("cannot pin '{name}' to a set: no such column or to-one relation"),
+            ));
         }
         Ok(self.sets.clone())
     }

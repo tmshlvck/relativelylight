@@ -10,14 +10,10 @@
   </div>
   {%- endif %}
   <form method="post" autocomplete="off"{% if rejected %} data-rl-rejected{% endif %}>
-    <input type="hidden" name="_op" value="{{ op }}">
-    {%- if !id.is_empty() %}<input type="hidden" name="_id" value="{{ id }}">{% endif %}
-    {%- if !csrf.is_empty() %}<input type="hidden" name="_csrf" value="{{ csrf }}">{% endif %}
+    {% include "_post.html" %}
     <div class="{% if !bare %}card-body{% endif %}">
       {%- if !saved.is_empty() %}<div class="alert alert-success">{{ saved }}</div>{% endif %}
-      {%- if !errors.is_empty() %}
-      <div class="alert alert-danger">{% for e in errors %}<div>{{ e }}</div>{% endfor %}</div>
-      {%- endif %}
+      {%- include "_errors.html" %}
       {% include "_fields.html" %}
     </div>
     <div class="{% if bare %}rl-foot{% else %}card-footer{% endif %} text-end">

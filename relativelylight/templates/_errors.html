@@ -1,0 +1,4 @@
+{#- A refused write's banner (`errors`, see `checks::banner`), above the form it refused. -#}
+{%- if !errors.is_empty() %}
+<div class="alert alert-danger">{% for e in errors %}<div>{{ e }}</div>{% endfor %}</div>
+{%- endif %}

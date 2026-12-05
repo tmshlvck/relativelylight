@@ -89,10 +89,9 @@ pub(crate) async fn apply(
             let row = s.engine.delete(s.slug, id).await?;
             Applied {
                 gone: vec![row],
-                before: None,
-                after: None,
                 key: Some(id.clone()),
                 done: Some(Done::Deleted(1)),
+                ..Default::default()
             }
         }
         Op::DeleteSelected | Op::DeleteAll => {
@@ -106,13 +105,7 @@ pub(crate) async fn apply(
                 }
             }
             let gone = s.engine.delete_where(s.slug, &q).await?;
-            Applied {
-                before: None,
-                after: None,
-                key: None,
-                done: Some(Done::Deleted(gone.len() as u64)),
-                gone,
-            }
+            Applied { done: Some(Done::Deleted(gone.len() as u64)), gone, ..Default::default() }
         }
         Op::Import => {
             // The file the operator chose, read as bytes on the server — or, if they pasted
@@ -141,10 +134,8 @@ pub(crate) async fn apply(
             }
             Applied {
                 done: Some(Done::Imported { created: report.created, updated: report.updated }),
-                before: None,
                 after: serde_json::to_value(&report).ok(),
-                key: None,
-                gone: Vec::new(),
+                ..Default::default()
             }
         }
     };
@@ -179,6 +170,7 @@ pub(crate) async fn apply(
 }
 
 /// What a write did: for the observer, and for the redirect back to the list.
+#[derive(Default)]
 struct Applied {
     before: Option<Value>,
     after: Option<Value>,
@@ -248,7 +240,7 @@ async fn save(
         other => other?,
     };
     let key = render::text(row.get(&s.engine.pk(s.slug)?));
-    Ok(Applied { before, after: Some(row), gone: Vec::new(), key: Some(key), done: None })
+    Ok(Applied { before, after: Some(row), key: Some(key), ..Default::default() })
 }
 
 /// A message per narrowed relation whose posted ids aren't all target rows matching its filters —
@@ -261,22 +253,11 @@ async fn unchosen(
     body: &Value,
     before: Option<&Value>,
 ) -> Result<Vec<(String, String)>> {
-    let ids = |v: Option<&Value>, nested: bool| -> Vec<String> {
-        let one = |v: &Value| match nested {
-            true => render::text(v.get("id")),
-            false => render::text(Some(v)),
-        };
-        match v {
-            None | Some(Value::Null) => Vec::new(),
-            Some(Value::Array(items)) => items.iter().map(one).collect(),
-            Some(v) => vec![one(v)],
-        }
-    };
     let mut out = Vec::new();
     for (name, filters) in choices {
         let Some(Column::Relation { target, .. }) = find(cols, name) else { continue };
-        let current = ids(before.and_then(|row| row.get(name)), true);
-        let new: Vec<String> = ids(body.get(name), false)
+        let current = render::relation_ids(before.and_then(|row| row.get(name)), true);
+        let new: Vec<String> = render::relation_ids(body.get(name), false)
             .into_iter()
             .filter(|id| !id.is_empty() && !current.contains(id))
             .collect();
@@ -359,14 +340,7 @@ async fn unknown_references(
             }
             (_, Some(one)) => vec![render::text(Some(one))],
         };
-        if ids.is_empty() {
-            continue;
-        }
-        let missing: Vec<String> = render::lookup(engine, target, &ids)
-            .await?
-            .into_iter()
-            .filter_map(|(id, label)| label.is_none().then_some(id))
-            .collect();
+        let missing = render::missing(engine, target, &ids).await?;
         if !missing.is_empty() {
             // A to-one says what was typed; a to-many names the ids, since nothing was typed.
             let shown = match cardinality {

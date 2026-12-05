@@ -4,16 +4,9 @@
     quick case. Both post `_op=import` and carry `_csrf`, which `ui::submit` checks either way. -#}
 <dialog open class="rl-dialog">
   <div class="card">
-    <div class="card-header d-flex justify-content-between align-items-center">
-      <h5 class="mb-0">Import {{ title }} from CSV</h5>
-      <a class="btn-close" href="{{ cancel_href }}" aria-label="Close"></a>
-    </div>
+    {% include "_dialog_head.html" %}
     <div class="card-body">
-      {%- if !errors.is_empty() %}
-      <div class="alert alert-danger">
-        {%- for e in errors %}<div>{{ e }}</div>{% endfor %}
-      </div>
-      {%- endif %}
+      {%- include "_errors.html" %}
 
       {#- Two forms, either of which finishes the job — which is why each carries its own button,
           and why the divider says "or" rather than being a plain rule. -#}

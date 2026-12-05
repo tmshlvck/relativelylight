@@ -109,7 +109,7 @@
             {%- for h in heads %}
             {% include "_head.html" %}
             {%- endfor %}
-            {%- if can.update || can.delete || detail %}<th class="text-end">Actions</th>{% endif %}
+            {%- if actions %}<th class="text-end">Actions</th>{% endif %}
           </tr>
         </thead>
         <tbody>
@@ -123,7 +123,7 @@
             {%- for cell in r.cells %}
             <td>{% include "_cell.html" %}</td>
             {%- endfor %}
-            {%- if can.update || can.delete || detail %}
+            {%- if actions %}
             <td class="text-end text-nowrap">
               {%- if !r.show_href.is_empty() %}
               <a class="btn btn-outline-secondary btn-sm" href="{{ r.show_href }}">View</a>

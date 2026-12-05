@@ -3,7 +3,7 @@
 use super::decode::Posted;
 use super::state::ViewState;
 use super::table::FilterSpec;
-use super::{is_filterable, render_err, Outcome, Table};
+use super::{is_filterable, misconfigured, render_err, Outcome, Table};
 use crate::crud::{Engine, Error, Result};
 use askama::Template;
 use http::HeaderMap;
@@ -188,40 +188,39 @@ impl<'a> Admin<'a> {
 
     /// The table `?entity=` names, else the first listed — with the shared filters attached.
     fn active(&self, state: &ViewState) -> Result<Table<'a>> {
-        let chosen = match &state.entity {
-            Some(slug) => self.listed(slug).ok_or(Error::NotFound)?,
+        match &state.entity {
+            Some(slug) => self.listed(slug).ok_or(Error::NotFound),
             None => self
-                .items
-                .iter()
-                .find_map(|i| match i {
-                    AdminItem::Entity(t) => Some(self.with_shared(t)),
-                    _ => None,
-                })
-                .ok_or_else(|| {
-                    Error::BadRequest("crud(Admin): no entities listed".to_string())
-                })?,
-        };
-        Ok(chosen)
+                .tables()
+                .next()
+                .map(|t| self.with_shared(t))
+                .ok_or_else(|| misconfigured("Admin", "no entities listed")),
+        }
     }
 
     fn listed(&self, slug: &str) -> Option<Table<'a>> {
-        self.items.iter().find_map(|i| match i {
-            AdminItem::Entity(t) if t.slug == slug => Some(self.with_shared(t)),
+        self.tables().find(|t| t.slug == slug).map(|t| self.with_shared(t))
+    }
+
+    /// The listed tables, in order.
+    fn tables(&self) -> impl Iterator<Item = &Table<'a>> {
+        self.items.iter().filter_map(|i| match i {
+            AdminItem::Entity(t) => Some(t),
             _ => None,
         })
+    }
+
+    /// Whether the entity `slug` can be filtered by `name`.
+    fn has_filter(&self, slug: &str, name: &str) -> bool {
+        self.engine.columns(slug).is_ok_and(|cols| is_filterable(&cols, name))
     }
 
     /// Offer every shared filter to this table; `applicable_filters` drops the ones it has no column
     /// for (most of them, usually) without complaining.
     fn with_shared(&self, table: &Table<'a>) -> Table<'a> {
         let mut table = table.clone();
-        for name in &self.filters {
-            table.filters.push(FilterSpec {
-                name: name.clone(),
-                fixed: None,
-                shared: true,
-            });
-        }
+        let shared = self.filters.iter().map(|name| FilterSpec { name: name.clone(), fixed: None, shared: true });
+        table.filters.extend(shared);
         table
     }
 
@@ -237,11 +236,7 @@ impl<'a> Admin<'a> {
                     // silently narrows the page it lands on (or names a column that isn't there)
                     // is not navigation.
                     href: state.href_entity(self.base.as_deref(), &t.slug, |name| {
-                        self.filters.iter().any(|shared| shared == name)
-                            && self
-                                .engine
-                                .columns(&t.slug)
-                                .is_ok_and(|cols| is_filterable(&cols, name))
+                        self.filters.iter().any(|shared| shared == name) && self.has_filter(&t.slug, name)
                     }),
                     active: t.slug == active,
                 },
@@ -257,21 +252,13 @@ impl<'a> Admin<'a> {
     /// A shared filter no listed entity has any column for is an error: every table would drop it, so
     /// the panel would render no control at all — which reads as a broken feature rather than a typo.
     fn check_filters(&self) -> Result<()> {
-        for name in &self.filters {
-            let known = self.items.iter().any(|i| match i {
-                AdminItem::Entity(t) => {
-                    self.engine.columns(&t.slug).is_ok_and(|cols| is_filterable(&cols, name))
-                }
-                _ => false,
-            });
-            if !known {
-                return Err(Error::BadRequest(format!(
-                    "crud(Admin): cannot filter by '{name}': no listed entity has such a \
-                     column or to-one relation"
-                )));
-            }
+        match self.filters.iter().find(|name| !self.tables().any(|t| self.has_filter(&t.slug, name))) {
+            Some(name) => Err(misconfigured(
+                "Admin",
+                format!("cannot filter by '{name}': no listed entity has such a column or to-one relation"),
+            )),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 

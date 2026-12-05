@@ -1,0 +1,5 @@
+{#- The hidden inputs a create/edit form posts (`ui::write`): `_op`, `_id` for an update's row, and
+    `_csrf` when the engine enforces a token. Included by the table's dialog and the standalone form. -#}
+<input type="hidden" name="_op" value="{{ op }}">
+{%- if !id.is_empty() %}<input type="hidden" name="_id" value="{{ id }}">{% endif %}
+{%- if !csrf.is_empty() %}<input type="hidden" name="_csrf" value="{{ csrf }}">{% endif %}

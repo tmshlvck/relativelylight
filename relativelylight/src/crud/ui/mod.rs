@@ -70,7 +70,7 @@ pub use table::Table;
 
 pub(crate) use checks::{
     banner, check_choices, check_fields, check_initial, check_sort, check_widgets, csv_header, is_filterable, is_pinnable,
-    range_kind, render_err, renders, RangeKind,
+    misconfigured, range_kind, render_err, renders, RangeKind,
 };
 pub(crate) use write::{apply, authorize, csrf_token, in_view, Surface, Writes};
 

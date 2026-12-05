@@ -217,8 +217,13 @@ impl ViewState {
         for (name, value) in self.filters.iter().filter(|(n, _)| !self.pinned.contains(n)) {
             out.push((format!("filter[{name}]"), value.clone()));
         }
-        for (key, value) in self.range_pairs() {
-            out.push((key, value));
+        // A range's open bounds are left out.
+        for (name, from, to) in &self.ranges {
+            for (bound, value) in [("from", from), ("to", to)] {
+                if !value.is_empty() {
+                    out.push((format!("filter[{name}][{bound}]"), value.clone()));
+                }
+            }
         }
         if !self.q.is_empty() {
             out.push(("q".into(), self.q.clone()));
@@ -231,20 +236,6 @@ impl ViewState {
         }
         if self.page > 1 {
             out.push(("page".into(), self.page.to_string()));
-        }
-        out
-    }
-
-    /// The ranges as query pairs, open bounds left out.
-    pub(crate) fn range_pairs(&self) -> Vec<(String, String)> {
-        let mut out = Vec::new();
-        for (name, from, to) in &self.ranges {
-            if !from.is_empty() {
-                out.push((format!("filter[{name}][from]"), from.clone()));
-            }
-            if !to.is_empty() {
-                out.push((format!("filter[{name}][to]"), to.clone()));
-            }
         }
         out
     }
@@ -353,14 +344,13 @@ impl ViewState {
     /// shift-click did undiscoverably.
     pub(crate) fn href_sort(&self, column: &str, add: bool) -> String {
         let mut keys = if add { self.sort.clone() } else { Vec::new() };
-        match self.sort.iter().position(|(c, _)| c == column) {
+        match self.sort.iter().find(|(c, _)| c == column) {
             // ascending → descending; already descending → drop it
-            Some(i) if self.sort[i].1 => {
+            Some((_, desc)) => {
                 keys.retain(|(c, _)| c != column);
-            }
-            Some(_) => {
-                keys.retain(|(c, _)| c != column);
-                keys.push((column.to_string(), true));
+                if !desc {
+                    keys.push((column.to_string(), true));
+                }
             }
             None => keys.push((column.to_string(), false)),
         }
