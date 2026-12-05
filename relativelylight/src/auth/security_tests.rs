@@ -3232,6 +3232,33 @@ async fn one_client_is_one_row_whether_it_arrives_mapped_or_plain() {
     assert_eq!(rows[0].ip, "203.0.113.7", "stored canonicalized");
 }
 
+/// 20 failures on `name` at once, each in its own task; whether each found the key locked.
+async fn burst(usernames: &lockout::UsernameLockout, name: &'static str) -> Vec<bool> {
+    let mut set = tokio::task::JoinSet::new();
+    for _ in 0..20 {
+        let u = usernames.clone();
+        set.spawn(async move { u.record_failure(name).await });
+    }
+    set.join_all().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_failures_each_count() {
+    // A burst of parallel guesses must not overwrite one another's counts: each failure is one step.
+    let fx = Fx::with_lockout(by_account(100, 900)).await;
+    let usernames = fx.auth.username_lockout();
+    burst(&usernames, "alice").await;
+    assert_eq!(fx.lockout_row("alice").await.expect("counted").failures, 20);
+
+    // And the limit holds under the burst: once locked, further failures record nothing.
+    let fx = Fx::with_lockout(by_account(5, 900)).await;
+    let usernames = fx.auth.username_lockout();
+    let locked = burst(&usernames, "bob").await;
+    assert!(locked.iter().any(|l| *l), "the burst trips the lock");
+    assert_eq!(fx.lockout_row("bob").await.unwrap().failures, 5, "a locked key is left alone");
+    assert!(usernames.locked("bob").await.is_some());
+}
+
 // --------- the app's own credential checks, through the same counters ---------
 
 #[tokio::test]

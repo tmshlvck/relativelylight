@@ -331,28 +331,49 @@ where
         retry_after(failures, last, self.after, self.duration)
     }
 
+    /// Count one failure on `key`; `true` when it is locked now. Atomic in the database: concurrent
+    /// failures each count (a read-then-write would let a burst of parallel guesses overwrite one
+    /// another's counts and get many times the budget), and a key that is locked is left alone.
     async fn record_failure(&self, key: String) -> bool {
+        use sea_orm::sea_query::{Expr, ExprTrait};
         if self.after == 0 {
             return false;
         }
         let now = crate::auth::now_secs();
-        let existing = E::find_by_id(key.clone()).one(&self.db).await.ok().flatten();
-        let Some(n) = next_count(existing.as_ref().map(E::counts), self.after, self.duration, now) else {
-            return false;
-        };
-        if existing.is_some() {
-            let _ = E::update_many()
-                .col_expr(E::FAILURES, n.into())
+        let live = Expr::col(E::LAST_FAILURE_AT).gt(now - self.duration);
+        let locked = || live.clone().and(Expr::col(E::FAILURES).gte(self.after as i32));
+        // Twice at most: a row inserted concurrently between our update and our insert is updated.
+        for _ in 0..2 {
+            // A live count goes up by one; an expired one, a lock that ran out included, starts over.
+            // `failures` is assigned first, so it reads the old `last_failure_at` on every backend.
+            let bumped = E::update_many()
+                .col_expr(E::FAILURES, Expr::case(live.clone(), Expr::col(E::FAILURES).add(1)).finally(1).into())
                 .col_expr(E::LAST_FAILURE_AT, now.into())
-                .filter(by_key::<E>(key))
+                .filter(by_key::<E>(key.clone()))
+                .filter(locked().not())
                 .exec(&self.db)
                 .await;
-        } else {
-            // A concurrent first failure may have inserted it already: under-counting by one at
-            // most, the safe direction.
-            let _ = E::insert(E::first(key, now)).on_conflict_do_nothing().exec(&self.db).await;
+            match bumped {
+                Ok(r) if r.rows_affected > 0 => {
+                    let row = E::find_by_id(key).one(&self.db).await.ok().flatten();
+                    return row.is_some_and(|r| E::counts(&r).0 as u32 >= self.after);
+                }
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+            // No row, or a locked one (left alone, so attempts can't push its expiry out).
+            if E::find_by_id(key.clone()).one(&self.db).await.ok().flatten().is_some() {
+                return false;
+            }
+            let inserted = E::insert(E::first(key.clone(), now))
+                .on_conflict_do_nothing()
+                .exec_without_returning(&self.db)
+                .await;
+            if matches!(inserted, Ok(sea_orm::TryInsertResult::Inserted(n)) if n > 0) {
+                return 1 >= self.after;
+            }
         }
-        n as u32 >= self.after
+        false
     }
 
     async fn clear(&self, key: String) {
@@ -373,17 +394,6 @@ fn by_key<E: EntityTrait>(key: String) -> sea_orm::sea_query::SimpleExpr {
 }
 
 // ===================== The arithmetic =====================
-
-/// The count after one more failure on a key holding `(failures, last_failure_at)`, or `None` to record
-/// nothing: a key locked now is left alone, so continued attempts can't push its expiry out. An expired
-/// count, a lock that ran out included, starts over.
-fn next_count(row: Option<(i32, i64)>, after: u32, duration: i64, now: i64) -> Option<i32> {
-    match row {
-        Some((n, last)) if last + duration > now && n as u32 >= after => None,
-        Some((n, last)) if last + duration > now => Some(n + 1),
-        _ => Some(1),
-    }
-}
 
 /// Seconds left on the lockout, or `None` when the key is free: under the limit, or the last failure
 /// has aged out (an expired row counts as no row — the pruner will collect it).
