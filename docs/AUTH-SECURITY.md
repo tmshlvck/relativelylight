@@ -78,6 +78,13 @@ with auto-registration on — create a second one: two rows, two group sets, one
 login still matches exactly, because changing that would be a behaviour break for every existing
 account.
 
+**The username claim is the account's key**, so it must be one the provider controls: whoever can
+make the provider assert `alice@corp.com` signs in as this site's `alice@corp.com`, and gets what the
+group rules give that address. A token whose `email_verified` is `false` is refused when the claim is
+`email` (Keycloak with "verify email" off sends it so). A provider that sends no `email_verified`
+(Entra ID) is trusted on its word; there, use a claim users can't edit. The provider's immutable
+`sub` is not stored ([TODO](TODO.md)).
+
 **Discovery is cached for an hour** so a sign-in costs no extra round trips and looping on
 `/sso/{key}/login` can't flood your provider. An hour is safe for key rotation: providers publish a
 new key well before retiring the old one.
@@ -224,7 +231,10 @@ session of an SSO administrator worth every account it could reset.
 - **Bound to the session that asked.** The provider's redirect back is cross-site, so the `Strict`
   session cookie doesn't come with it. The `Lax` transaction cookie carries the session's **SHA-256**
   (the id is a credential), found among the confirmed account's sessions. Starting one reads the
-  `Strict` cookie, so another site can't start it. The callback, for a sign-in too, leaves by a page
+  `Strict` cookie, so another site can't start it; with `same_site_lax` the cookie comes with
+  another site's link, so a start the browser marks as not from this origin (`Sec-Fetch-Site`) is
+  refused. The page it returns to (`back`) must be a path of this site, with no backslash or control
+  character a browser would strip into `//elsewhere`. The callback, for a sign-in too, leaves by a page
   that navigates itself: a redirect would still be cross-site and arrive without the session.
 - **Fail closed:** with no provider routes mounted, an SSO account is refused.
 

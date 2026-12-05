@@ -113,6 +113,8 @@ impl SsoProvider {
     }
 
     /// The claim to use as the local username (default `"preferred_username"`; use `"email"` for Google).
+    /// It is the account's key, so it must be one the provider doesn't let a user set freely. With
+    /// `"email"`, a token whose `email_verified` is `false` is refused.
     pub fn username_claim(mut self, claim: impl Into<String>) -> Self {
         self.username_claim = claim.into();
         self
@@ -392,7 +394,9 @@ struct ReauthQuery {
 /// (`docs/AUTH.md` §5h): to the provider and back to `back`, else the `Referer`'s page, else the
 /// profile. `auth`'s pages name `back`: one rendered in answer to a refused `POST` sits at that
 /// post's URL, which a `GET` can't load. It needs the session, a restricted one too (adding a first
-/// factor is re-authenticated), whose `SameSite` cookie keeps other sites from starting one.
+/// factor is re-authenticated). Its `SameSite=Strict` cookie keeps other sites from starting one; a
+/// `Lax` one (`Auth::same_site_lax`) is sent on another site's link, so a navigation the browser
+/// reports as coming from anywhere but this origin (`Sec-Fetch-Site`) is refused as well.
 async fn reauth(
     State(sso): State<Arc<Sso>>,
     Path(provider): Path<String>,
@@ -401,6 +405,14 @@ async fn reauth(
     jar: CookieJar,
 ) -> Response {
     let inner = &sso.auth.inner;
+    // Another site's (or a sibling host's) link: with a `Lax` cookie it would arrive signed in, and
+    // the provider may well answer without asking anyone anything — a confirmation left on a session
+    // whoever stole it could spend. A browser that sends no `Sec-Fetch-Site` is let through.
+    let site = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok());
+    if site.is_some_and(|s| s != "same-origin" && s != "none") {
+        let msg = "Start the confirmation from this site's own page.";
+        return (StatusCode::FORBIDDEN, msg).into_response();
+    }
     let Some((who, user)) = super::signed_in(inner, &headers).await else {
         return Redirect::to(super::LOGIN_PATH).into_response();
     };
@@ -564,6 +576,11 @@ async fn finish(
     let Some(username) = payload.get(&p.username_claim).and_then(|v| v.as_str()) else {
         return Err((StatusCode::BAD_GATEWAY, format!("ID token has no '{}' claim", p.username_claim)));
     };
+    // An address the provider says it hasn't verified is anyone's to type: as the account's key it
+    // would sign them in as whoever owns it here, and match the group rules written for that domain.
+    if p.username_claim == "email" && payload.get("email_verified") == Some(&serde_json::Value::Bool(false)) {
+        return refuse(StatusCode::FORBIDDEN, "the provider has not verified this e-mail address");
+    }
     // A confirmation (§5h) ends here, before anything that registers, regroups or signs in.
     if let Some(rt) = txn.reauth {
         return confirm(sso, p, username, &payload, rt).await;
@@ -799,7 +816,11 @@ fn read_txn(jar: &CookieJar) -> Option<Txn> {
 /// Whether `path` is a path on this site (`/…`), safe to redirect to: not `//host` or `/\host`, which a
 /// browser reads as another origin. The confirmation's `back`.
 fn is_local_path(path: &str) -> bool {
-    path.starts_with('/') && !path.starts_with("//") && !path.starts_with("/\\")
+    // No backslash or control character anywhere: a browser drops tabs and newlines from a URL and
+    // reads `\` as `/`, so `/\t/evil.example` would land on `//evil.example`.
+    path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.chars().any(|c| c == '\\' || c.is_control())
 }
 
 #[cfg(test)]

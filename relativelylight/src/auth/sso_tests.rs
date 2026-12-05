@@ -111,6 +111,8 @@ struct Recipe {
     omit_id_token: bool,
     /// An `auth_time` this many seconds ago. `None` → omit it, as Google does unless asked and enabled.
     auth_time_ago: Option<i64>,
+    /// `email_verified`. `None` → omit it.
+    email_verified: Option<bool>,
 }
 
 impl Recipe {
@@ -126,6 +128,7 @@ impl Recipe {
             groups: None,
             omit_id_token: false,
             auth_time_ago: None,
+            email_verified: None,
         }
     }
 }
@@ -200,6 +203,9 @@ async fn idp_token(State(idp): State<IdpState>) -> impl IntoResponse {
     }
     if let Some(groups) = &recipe.groups {
         extra.insert("groups".into(), json!(groups));
+    }
+    if let Some(v) = recipe.email_verified {
+        extra.insert("email_verified".into(), json!(v));
     }
     let issuer = recipe.issuer.clone().unwrap_or_else(|| idp.issuer.clone());
     let claims = TestClaims::new(
@@ -948,8 +954,35 @@ async fn a_confirmation_returns_to_the_page_its_link_names() {
     // Only a path of this site: another `back` falls to the `Referer`, as without one (the control).
     let begun = fx.begin_reauth_back(&token, "https://evil.example/", "http://localhost/settings").await;
     assert_eq!(begun.txn().unwrap()["reauth"]["back"], "/settings");
-    let begun = fx.begin_reauth_back(&token, "//evil.example/", "http://localhost/settings").await;
-    assert_eq!(begun.txn().unwrap()["reauth"]["back"], "/settings");
+    for evil in ["//evil.example/", "/\t/evil.example", "/\n/evil.example", "/\\evil.example", "/x\\..\\y"] {
+        let begun = fx.begin_reauth_back(&token, evil, "http://localhost/settings").await;
+        assert_eq!(begun.txn().unwrap()["reauth"]["back"], "/settings", "{evil:?}");
+    }
+}
+
+#[tokio::test]
+async fn another_site_cannot_start_a_confirmation() {
+    // Under `same_site_lax` the session cookie comes with another site's link; the browser still says
+    // where the navigation came from, and only this origin (or the user, typing it) may start one.
+    let fx = Fx::new(true).await;
+    let token = fx.sso_session("staff-alice").await;
+    for site in ["cross-site", "same-site"] {
+        let req = Request::builder()
+            .uri(format!("/sso/{PROVIDER}/reauth"))
+            .header(header::COOKIE, fx.cookie(&token))
+            .header("sec-fetch-site", site);
+        let res = fx.send(req.body(Body::empty()).unwrap()).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{site}");
+        assert!(res.txn_cookie().is_none(), "{site}: nothing was started");
+    }
+    // Positive control: from this site's own page.
+    let req = Request::builder()
+        .uri(format!("/sso/{PROVIDER}/reauth"))
+        .header(header::COOKIE, fx.cookie(&token))
+        .header("sec-fetch-site", "same-origin");
+    let res = fx.send(req.body(Body::empty()).unwrap()).await;
+    assert_eq!(res.status, StatusCode::SEE_OTHER, "{}", res.body);
+    assert!(res.txn_cookie().is_some());
 }
 
 #[tokio::test]
@@ -1063,4 +1096,24 @@ async fn a_confirmation_expires_and_a_restricted_session_can_make_one() {
     am.reauth_until = Set(Some(crate::auth::now_secs() - 1));
     am.update(&fx.db).await.unwrap();
     assert!(fx.auth.reauthenticate_with(&who, &nothing()).await.is_err(), "expired");
+}
+
+#[tokio::test]
+async fn an_unverified_email_signs_nobody_in() {
+    // Keyed on `email`, an address the provider says it hasn't verified is anyone's to type.
+    let fx = Fx::with(true, |p| p.username_claim("email")).await;
+    let email = |v: Option<bool>| Recipe {
+        username: Some(("email".into(), "alice@example.com".into())),
+        email_verified: v,
+        ..Recipe::valid("unused")
+    };
+    let res = fx.login_with(email(Some(false))).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert!(res.session_token(fx.auth.session_cookie_name()).is_none());
+    assert!(fx.row("alice@example.com").await.is_none(), "nor registered");
+    // Positive controls: verified, and (a provider that doesn't say) absent.
+    for v in [Some(true), None] {
+        let res = fx.login_with(email(v)).await;
+        assert!(res.session_token(fx.auth.session_cookie_name()).is_some(), "{v:?}: {}", res.body);
+    }
 }
