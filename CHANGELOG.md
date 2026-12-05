@@ -11,6 +11,8 @@ is easy to miss in a diff.
 
 ## Unreleased
 
+## [0.7.1] — 2026-12-05
+
 ### Added
 
 - **A model's default order: `MetaModel::default_sort(col)` / `default_sort_desc(col)`**
@@ -1902,6 +1904,7 @@ Renames the authorization presets to a consistent `<ReadAudience>Read<WriteAudie
 First published release: the `crud` engine + SeaORM backend, the Bootstrap/Alpine admin UI, OpenAPI and
 CSV adapters, and the `auth` module (sessions, login, TOTP 2FA, OIDC SSO, per-model gates).
 
+[0.7.1]: https://github.com/tmshlvck/relativelylight/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/tmshlvck/relativelylight/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/tmshlvck/relativelylight/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/tmshlvck/relativelylight/compare/v0.4.3...v0.5.0
