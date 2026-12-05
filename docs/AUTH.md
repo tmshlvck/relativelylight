@@ -1242,7 +1242,8 @@ Same in the engine: the CSRF check precedes the gate ([why](AUTH-SECURITY.md#csr
 (`GET`, `HEAD`, `OPTIONS`, `TRACE`) need no token. A page render **issues** the cookie if the request has none
 (`Csrf::ensure`), and login / 2FA-completion **rotate** it along with the session; logout clears it.
 
-**`Authorization`-bearing requests are exempt** ([why](AUTH-SECURITY.md#csrf)). Your own token-authenticated API routes need
+**A request with an API credential in `Authorization` is exempt** (any scheme but HTTP `Basic`,
+`Digest`, `Negotiate` and `NTLM`, which a browser sends by itself; [why](AUTH-SECURITY.md#csrf)). Your own token-authenticated API routes need
 no CSRF token.
 
 **Your own routes: the layer.** Put `csrf::enforce` in front of the routes that need it:
@@ -1262,7 +1263,7 @@ only the routes you want guarded — it refuses *every* state-changing request t
 token, which is the point, and so does not belong in front of an endpoint meant for non-browser clients
 (those are exempt anyway, being `Authorization`-bearing).
 
-It checks, in order: safe methods pass; `Authorization`-bearing requests pass; the `X-CSRF-Token` header;
+It checks, in order: safe methods pass; requests with an API credential in `Authorization` pass; the `X-CSRF-Token` header;
 and failing that, the `_csrf` field of the body — an `application/x-www-form-urlencoded` body **under
 64 KiB**, or a `multipart/form-data` body under `Csrf::max_upload` (16 MiB; set it a little above your
 largest upload), refused if larger or malformed ([why](AUTH-SECURITY.md#csrf)). The body is buffered,

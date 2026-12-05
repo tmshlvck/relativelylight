@@ -165,13 +165,14 @@ impl Csrf {
 
     /// Whether this state-changing request passes the double-submit check: the token in the cookie must
     /// equal the one presented in `form_token` (the [`_csrf`](FIELD) field, if the caller parsed a form)
-    /// or the [`X-CSRF-Token`](HEADER) header. A request with an `Authorization` header is **exempt**
-    /// (not cookie-authenticated). No cookie, no presented token, or a mismatch → `false`.
+    /// or the [`X-CSRF-Token`](HEADER) header. A request with an API credential in `Authorization` is
+    /// **exempt** (not cookie-authenticated); `Basic`, `Digest`, `Negotiate` and `NTLM` are not, since
+    /// a browser sends those by itself. No cookie, no presented token, or a mismatch → `false`.
     ///
     /// Call it only for state-changing methods; GET/HEAD need no token.
     pub fn verify(&self, headers: &HeaderMap, form_token: Option<&str>) -> bool {
-        if headers.contains_key(http::header::AUTHORIZATION) {
-            return true; // Bearer/API credential: nothing ambient to abuse
+        if api_credential(headers) {
+            return true; // nothing ambient to abuse
         }
         let Some(expected) = self.token(headers) else {
             return false;
@@ -259,12 +260,25 @@ const MAX_BUFFERED_FORM: usize = 64 * 1024;
 /// to make the process hold an arbitrary amount of memory. [`Csrf::max_upload`] changes it.
 const MAX_BUFFERED_UPLOAD: usize = 16 * 1024 * 1024;
 
+/// Whether the request carries an API credential in `Authorization`: any scheme but the ones a browser
+/// attaches to every request for a site once its user has typed them in (HTTP authentication at a
+/// proxy in front of the app). Those are as ambient as a cookie, so a cross-site form post carries
+/// them, and they must not exempt it.
+fn api_credential(headers: &HeaderMap) -> bool {
+    const AMBIENT: [&str; 4] = ["basic", "digest", "negotiate", "ntlm"];
+    headers.get_all(http::header::AUTHORIZATION).iter().any(|v| {
+        let scheme = v.to_str().unwrap_or("").split_whitespace().next().unwrap_or("");
+        !scheme.is_empty() && !AMBIENT.iter().any(|a| scheme.eq_ignore_ascii_case(a))
+    })
+}
+
 /// Middleware that enforces the double-submit token on **your own** state-changing routes:
 /// `.layer(from_fn_with_state(auth.csrf(), relativelylight::csrf::enforce))`, with the **same**
 /// `Csrf` the rest of the app uses (AUTH.md §7). **What it checks**, in order:
 /// - **Safe methods pass** untouched (`GET`, `HEAD`, `OPTIONS`, `TRACE`) — there is nothing to protect.
-/// - **`Authorization`-bearing requests pass**: an API credential isn't ambient, so a cross-site request
-///   can't borrow it (the same exemption [`Csrf::verify`] makes).
+/// - **requests with an API credential in `Authorization` pass**: it isn't ambient, so a cross-site
+///   request can't borrow it (the same exemption [`Csrf::verify`] makes; HTTP `Basic`, `Digest`,
+///   `Negotiate` and `NTLM` don't count, as a browser sends them by itself).
 /// - the [`X-CSRF-Token`](HEADER) header, for `fetch`/XHR clients;
 /// - failing that, the [`_csrf`](FIELD) **field of the body** — in an
 ///   `application/x-www-form-urlencoded` form under `MAX_BUFFERED_FORM` (64 KiB), or in a
@@ -396,6 +410,22 @@ mod tests {
         let mut h = headers(None, None);
         h.insert(http::header::AUTHORIZATION, "Bearer abc123".parse().unwrap());
         assert!(csrf.verify(&h, None), "an API credential is not ambient — nothing to protect");
+    }
+
+    #[test]
+    fn credentials_a_browser_sends_by_itself_are_not_exempt() {
+        // HTTP authentication at a proxy: the browser attaches it to a cross-site form post too.
+        let csrf = Csrf::new();
+        for value in ["Basic YWxpY2U6cHc=", "digest username=\"a\"", "Negotiate abc", "NTLM abc", ""] {
+            let mut h = headers(None, None);
+            h.insert(http::header::AUTHORIZATION, value.parse().unwrap());
+            assert!(!csrf.verify(&h, None), "{value:?} must not exempt the request");
+        }
+        // Positive control: the same request with the token passes.
+        let (token, _) = csrf.issue();
+        let mut h = headers(Some(&format!("rl_csrf={token}")), Some(&token));
+        h.insert(http::header::AUTHORIZATION, "Basic YWxpY2U6cHc=".parse().unwrap());
+        assert!(csrf.verify(&h, None));
     }
 
     #[test]

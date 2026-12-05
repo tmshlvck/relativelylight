@@ -298,12 +298,20 @@ mod csrf_order {
         for parts in [
             vec![("_csrf", None, b"not-the-token".as_slice()), ("file", Some("f.txt"), b"body")],
             vec![("file", Some("f.txt"), b"body".as_slice())],
+            // No file at all: the fields alone are a write the app may act on.
+            vec![("name", None, b"renamed".as_slice())],
+            vec![("name", None, b"renamed".as_slice()), ("_csrf", None, TOKEN.as_bytes())],
         ] {
             let up = Upload::new(&headers, body(&parts)).unwrap().csrf(&csrf);
             let (got, end) = read_all(up).await;
-            assert!(!got.iter().any(|g| matches!(g, Got::File { .. })), "{parts:?}");
+            assert!(got.is_empty(), "{parts:?}: nothing is handed out before the token");
             assert!(matches!(end, Err(UploadError::Csrf)), "{parts:?} must be refused");
         }
+        // Positive control: the token, then a field, and no file, goes through.
+        let parts = [("_csrf", None, TOKEN.as_bytes()), ("name", None, b"renamed".as_slice())];
+        let (got, end) = read_all(Upload::new(&headers, body(&parts)).unwrap().csrf(&csrf)).await;
+        end.expect("a field-only post with its token");
+        assert_eq!(got.len(), 2);
     }
 
     #[test]

@@ -380,8 +380,11 @@ your host. That asymmetry *is* the protection.
 work, so a forged post costs nothing and can't be used as an argon2 amplifier. In the engine it
 precedes the gate, so a forged write never reaches a session lookup, let alone the backend.
 
-**`Authorization`-bearing requests are exempt** because an API credential isn't ambient: a
-cross-site request can't borrow it, so there's nothing to protect.
+**A request with an API credential in `Authorization` is exempt** because that credential isn't
+ambient: a cross-site request can't borrow it, so there's nothing to protect. HTTP authentication is
+not such a credential. Once a user has typed a `Basic` (or `Digest`, `Negotiate`, `NTLM`) password
+for a proxy in front of the app, the browser attaches it to every request to the site, a cross-site
+form post included; those schemes exempt nothing.
 
 **A multipart body is read up to `Csrf::max_upload`** by `csrf::enforce`: the layer has to hold the
 body to find the token, so the cap bounds what one request can make the server buffer. A streaming

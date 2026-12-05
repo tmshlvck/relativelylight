@@ -48,8 +48,9 @@ async fn upload(State(app): State<App>, headers: HeaderMap, body: Body) -> Respo
 - **It streams.** Only one chunk and the first `SNIFF_BYTES` (1 KiB) of a file are held, so
   `max_bytes` is a policy limit, not a memory one. `f.bytes()` reads the rest into memory, for a file
   headed for a database column.
-- **The CSRF token must arrive before the first file**, or the post is refused (`403`) before the app
-  sees a byte. `UploadForm` renders the token first, and browsers post parts in document order.
+- **The CSRF token must arrive first**, before any file or other field, or the post is refused
+  (`403`) before the app sees any of it; so is a post with no token at all. `UploadForm` renders the
+  token first, and browsers post parts in document order.
 - **Fields before files.** `UploadForm` renders its name field ahead of the file inputs, so the name
   is known before the first byte.
 - **A `FilePart` borrows the upload**: read it or drop it before the next `next()`. Dropping skips the

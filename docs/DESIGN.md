@@ -243,7 +243,8 @@ Usage lives in the guides; open work is in [TODO.md](TODO.md).
   "sign out everywhere" and disabling a user take effect at once. `identify(&headers)` resolves the
   cookie on demand; nothing is injected into the request.
 - **CSRF is a double-submit token** on every cookie-authenticated write; a request carrying
-  `Authorization` is exempt, since that credential isn't ambient.
+  an API credential in `Authorization` is exempt, since it isn't ambient (HTTP authentication is,
+  and exempts nothing).
 - **Lockout brakes only the unauthenticated checks**, in database rows shared across replicas, and is
   an argument to `Auth::new` so it can't be forgotten. Authenticated checks are guarded by
   re-authentication instead; counting them would let a stolen session lock the owner out.

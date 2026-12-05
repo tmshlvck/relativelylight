@@ -1895,6 +1895,7 @@ impl Auth {
             .route("/profile/{id}", get(manage_form).post(manage_submit))
             .route("/profile/{id}/totp/disable", post(totp_manage_disable))
             .route("/profile/{id}/passkeys/remove", post(passkeys_manage_remove))
+            .layer(axum::middleware::map_response(no_store))
             .with_state(self.inner.clone())
     }
 
@@ -3097,6 +3098,15 @@ async fn render_totp_setup(
     let reauth = inner.reauth_view(user, who, Some("/profile/totp")).await;
     let frag = totp_setup_html(&prov, &reauth, error, csrf);
     inner.page(who, &frag, req).into_response()
+}
+
+/// `Cache-Control: no-store` on every answer of [`Auth::routes`]: its pages are one account's, and some
+/// show a secret once (recovery codes, a new API key, a TOTP secret being enrolled) that no cache, and
+/// no browser's back button, should keep.
+async fn no_store(mut res: Response) -> Response {
+    res.headers_mut()
+        .insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static("no-store"));
+    res
 }
 
 /// Look up the target user by the (string) id from the URL. `None` if the id isn't an integer or no

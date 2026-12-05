@@ -901,6 +901,18 @@ async fn a_totp_code_cannot_be_used_twice() {
 }
 
 #[tokio::test]
+async fn auth_pages_are_never_cached() {
+    // A page showing a secret once (here the TOTP secret being enrolled) must not be kept by a cache or
+    // the back button; every answer of the routes says so.
+    let fx = Fx::new().await;
+    fx.user("alice").await;
+    let cookie = fx.cookie(&fx.session_for("alice").await);
+    for res in [fx.get("/login", None).await, fx.get("/profile/totp", Some(&cookie)).await] {
+        assert_eq!(res.headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
+    }
+}
+
+#[tokio::test]
 async fn a_closed_account_cannot_finish_its_second_step() {
     // Closed between the password and the code: the half-finished sign-in can't be completed.
     let fx = Fx::new().await;

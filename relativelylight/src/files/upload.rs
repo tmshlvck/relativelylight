@@ -10,9 +10,10 @@
 //!   resident before the app sees it — and it must raise `DefaultBodyLimit` (2 MB) to get that far.
 //!   A handler taking `Body`, as [`Upload::new`] does, is subject to neither.
 //! - **It closes the CSRF gap** a buffered parser leaves open. A streaming parser has to decide
-//!   *before* the app writes, so [`Upload::csrf`] requires the token to arrive **before** the first
-//!   file part, and [`UploadForm`](super::UploadForm) renders the hidden input first for exactly that
-//!   reason. A body that puts a file first is refused before the app sees a byte of it.
+//!   *before* the app writes, so [`Upload::csrf`] requires the token to arrive **before** any other
+//!   part, and [`UploadForm`](super::UploadForm) renders the hidden input first for exactly that
+//!   reason. A body that puts a file or a field first, or has no token at all, is refused before the
+//!   app sees any of it.
 //!
 //! The same document order puts the form's other fields — a "save as" name — ahead of the files, so
 //! the app knows where a file goes before it starts writing it.
@@ -188,7 +189,8 @@ impl<'a> Upload<'a> {
         self
     }
 
-    /// Require a valid `_csrf` field **before** the first file part. Pass `auth.csrf()`, or your
+    /// Require a valid `_csrf` field **before** any other part, file or field; a body that ends without
+    /// one is refused too. Pass `auth.csrf()`, or your
     /// own [`Csrf`](crate::csrf::Csrf).
     pub fn csrf(mut self, csrf: &'a crate::csrf::Csrf) -> Self {
         self.csrf = Some(csrf);
@@ -223,6 +225,11 @@ impl<'a> Upload<'a> {
     async fn advance(&mut self) -> Result<Option<Advance>, UploadError> {
         loop {
             let Some(mut part) = self.parts.next_field().await.map_err(malformed)? else {
+                // A body with no file, and no token, is still a forged post: its fields reached
+                // nobody (see below), but the app must not take the end as success either.
+                if !self.state.csrf_ok {
+                    return Err(UploadError::Csrf);
+                }
                 return Ok(None);
             };
             let name = part.name().unwrap_or_default().to_owned();
@@ -246,6 +253,10 @@ impl<'a> Upload<'a> {
                         }
                         self.state.csrf_ok = true;
                     }
+                } else if !self.state.csrf_ok {
+                    // Not a field before the token either: an app acts on fields as they arrive (a
+                    // rename, a description), and that is a write CSRF must come before.
+                    return Err(UploadError::Csrf);
                 }
                 return Ok(Some(Advance::Field(name, value)));
             };
